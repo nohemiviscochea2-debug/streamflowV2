@@ -118,12 +118,71 @@ function emitState() {
   listeners.forEach((cb) => cb(currentState));
 }
 
+const LAST_SEEN_CONTENT_MS_KEY = "auracine_last_seen_content_ms";
+
+function getItemAddedMs(item: ContentItem): number {
+  if (item.addedAt && typeof item.addedAt === "object" && "seconds" in item.addedAt) {
+    return Number(item.addedAt.seconds) * 1000;
+  }
+  return typeof item.addedAt === "number" ? item.addedAt : 0;
+}
+
+function readLastSeenContentMs(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    return Number(localStorage.getItem(LAST_SEEN_CONTENT_MS_KEY) || "0") || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLastSeenContentMs(ms: number) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(LAST_SEEN_CONTENT_MS_KEY, String(ms));
+  } catch {
+    // ignore
+  }
+}
+
 function applySnapshotItems(items: ContentItem[], notifyNew: boolean, maybeMore: boolean) {
+  const adultUnlocked = readAdultAccessState().unlocked;
+  const prefs = getNotificationPrefs();
+  const prevSeenMs = readLastSeenContentMs();
+  let newestMs = prevSeenMs;
+  items.forEach((it) => {
+    const ms = getItemAddedMs(it);
+    if (ms > newestMs) newestMs = ms;
+  });
+
   if (knownIds === null) {
     knownIds = new Set(items.map((i) => i.id));
+    // APK catch-up: notify up to 2 newly published items since the user last opened the app
+    if (prevSeenMs > 0) {
+      const catchUp = items
+        .filter((item) => getItemAddedMs(item) > prevSeenMs)
+        .filter((item) => !isAdultContentItem(item) || adultUnlocked)
+        .slice(0, 2);
+
+      catchUp.forEach((item) => {
+        const isMusic = item.type === "music" || item.category === "Música";
+        if (isMusic && !prefs.music) return;
+        if (!isMusic && !prefs.releases) return;
+        const title = isMusic ? `Nueva música: ${item.title}` : `Nuevo estreno: ${item.title}`;
+        const body = isMusic
+          ? `${item.artist ? `${item.artist} · ` : ""}Escúchala ahora en StreamFlow.`
+          : `Ya disponible en ${item.category}.`;
+        sendBrowserNotification(title, body, `release-${item.id}`, { contentId: item.id });
+        emitLiveReleaseToast({
+          id: `toast-${item.id}`,
+          title,
+          body,
+          kind: isMusic ? "music" : "release",
+          contentItem: item,
+        });
+      });
+    }
   } else if (notifyNew) {
-    const adultUnlocked = readAdultAccessState().unlocked;
-    const prefs = getNotificationPrefs();
     items.forEach((item) => {
       if (!knownIds!.has(item.id)) {
         knownIds!.add(item.id);
@@ -137,7 +196,7 @@ function applySnapshotItems(items: ContentItem[], notifyNew: boolean, maybeMore:
           ? `${item.artist ? `${item.artist} · ` : ""}Escúchala ahora en StreamFlow.`
           : `Ya disponible en ${item.category}.`;
 
-        sendBrowserNotification(title, body, `release-${item.id}`);
+        sendBrowserNotification(title, body, `release-${item.id}`, { contentId: item.id });
         emitLiveReleaseToast({
           id: `toast-${item.id}`,
           title,
@@ -149,6 +208,12 @@ function applySnapshotItems(items: ContentItem[], notifyNew: boolean, maybeMore:
     });
   } else {
     items.forEach((item) => knownIds!.add(item.id));
+  }
+
+  if (newestMs > 0) {
+    saveLastSeenContentMs(newestMs);
+  } else if (prevSeenMs === 0) {
+    saveLastSeenContentMs(Date.now());
   }
 
   currentState = {

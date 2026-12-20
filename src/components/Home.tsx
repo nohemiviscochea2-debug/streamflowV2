@@ -30,12 +30,15 @@ import {
   EyeOff,
   Share2,
   Keyboard,
-  Clock,
   Flame,
   ListPlus,
   Plus,
   Trash2,
   Disc3,
+  MessageSquare,
+  Send,
+  Home as HomeIcon,
+  User as UserIcon,
 } from "lucide-react";
 import { isAdminEmail, getAuthErrorMessage } from "@/src/lib/firebase";
 import { signInOrLinkWithGoogleSmart } from "@/src/lib/nativeAuth";
@@ -51,8 +54,12 @@ import {
   toggleAdultBlurCovers,
 } from "@/src/lib/adultAccess";
 import {
+  AppAnnouncement,
+  ChatThread,
   ContentItem,
   Episode,
+  FriendRequest,
+  Friendship,
   MusicPlaylist,
   SUPPORTED_COUNTRIES,
   UserProgress,
@@ -63,6 +70,7 @@ import NotificationCenter from "./NotificationCenter";
 import AdultUnlockModal from "./AdultUnlockModal";
 import SearchCommandModal from "./SearchCommandModal";
 import KeyboardShortcutsModal from "./KeyboardShortcutsModal";
+import ShareToFriendModal from "./ShareToFriendModal";
 import type { AccountSection } from "./AccountModal";
 import type { LegalTab } from "./LegalModal";
 import { motion, AnimatePresence, useScroll, useTransform } from "motion/react";
@@ -75,8 +83,13 @@ import {
 } from "@/src/lib/myList";
 import {
   buildCatalogNotifications,
+  emitLiveReleaseToast,
+  getNotificationPrefs,
   loadNotificationPrefsFromCloud,
+  registerNativeNotificationTapHandler,
+  sendBrowserNotification,
 } from "@/src/lib/notifications";
+import { subscribeToAnnouncements } from "@/src/lib/announcements";
 import {
   fetchUserProgressMap,
   saveWatchProgress,
@@ -97,6 +110,14 @@ import {
   deletePlaylist,
   toggleTrackInPlaylist,
 } from "@/src/lib/playlists";
+import {
+  subscribeToFriendships,
+  subscribeToIncomingRequests,
+  subscribeToMyChats,
+  subscribeToOutgoingRequests,
+  syncMyPublicProfile,
+  touchPresence,
+} from "@/src/lib/social";
 import { useNavigate } from "react-router-dom";
 import { User } from "firebase/auth";
 import { useTVNavigation } from "@/src/hooks/useTVNavigation";
@@ -109,11 +130,24 @@ const VideoPlayer = lazy(() => import("./VideoPlayer"));
 const MusicPlayerModal = lazy(() => import("./MusicPlayerModal"));
 const AccountModal = lazy(() => import("./AccountModal"));
 const LegalModal = lazy(() => import("./LegalModal"));
+const ChatFriendsModal = lazy(() => import("./ChatFriendsModal"));
 
 interface HomeProps {
   user?: User | null;
   initialLegalTab?: LegalTab | null;
   initialContentId?: string | null;
+}
+
+/**
+ * Resolves the single authoritative home shelf for an item so titles never
+ * duplicate between Anime/Doramas/Documentales/etc. and Movies/Series shelves.
+ */
+function getPrimaryShelfCategory(item: ContentItem): string {
+  const cat = (item.category || "").trim();
+  if (cat) return cat;
+  if (item.type === "music") return "Música";
+  if (item.type === "series") return "Series";
+  return "Movies";
 }
 
 export default function Home({
@@ -137,6 +171,19 @@ export default function Home({
   const [commandOpen, setCommandOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+
+  // Social & Chat state
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInitialTab, setChatInitialTab] = useState<"chats" | "friends" | "requests" | "search">("chats");
+  const [chatInitialUid, setChatInitialUid] = useState<string | null>(null);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequest[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequest[]>([]);
+  const [chats, setChats] = useState<ChatThread[]>([]);
+  const [shareItemToFriend, setShareItemToFriend] = useState<ContentItem | null>(null);
+
+  // Global Announcements feed
+  const [announcements, setAnnouncements] = useState<AppAnnouncement[]>([]);
 
   // Subtle GPU parallax on hero backdrop
   const heroRef = useRef<HTMLElement>(null);
@@ -189,6 +236,8 @@ export default function Home({
   const [adultModalOpen, setAdultModalOpen] = useState(false);
   const [pendingAdultItem, setPendingAdultItem] = useState<ContentItem | null>(null);
   const deepLinkOpenedRef = useRef<string | null>(null);
+  const seenChatTimestampsRef = useRef<Record<string, number>>({});
+  const seenReqIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     setAdultState(readAdultAccessState());
@@ -218,13 +267,93 @@ export default function Home({
   }, []);
 
   useEffect(() => {
+    return subscribeToAnnouncements(setAnnouncements);
+  }, []);
+
+  useEffect(() => {
     fetchUserProgressMap().then(setProgressMap);
     if (user) {
       loadUserFavoritesFromCloud().then(setMyListIds);
       loadNotificationPrefsFromCloud();
       loadAdultAccessFromCloud().then(setAdultState);
       loadPlaylistsFromCloud().then(setPlaylists);
+      void syncMyPublicProfile();
     }
+  }, [user]);
+
+  // Real-time social subscriptions & lightweight presence heartbeat
+  useEffect(() => {
+    if (!user) {
+      setFriendships([]);
+      setIncomingRequests([]);
+      setOutgoingRequests([]);
+      setChats([]);
+      seenChatTimestampsRef.current = {};
+      seenReqIdsRef.current = null;
+      return;
+    }
+
+    const uid = user.uid;
+    const unsubFriends = subscribeToFriendships(uid, setFriendships);
+    const unsubIn = subscribeToIncomingRequests(uid, (reqs) => {
+      if (seenReqIdsRef.current !== null) {
+        const prefs = getNotificationPrefs();
+        reqs.forEach((r) => {
+          if (!seenReqIdsRef.current!.has(r.id) && prefs.chat !== false) {
+            const title = `Solicitud de amistad`;
+            const body = `${r.fromName} quiere agregarte en StreamFlow.`;
+            sendBrowserNotification(title, body, `freq-${r.id}`);
+            emitLiveReleaseToast({
+              id: `freq-${r.id}`,
+              title,
+              body,
+              kind: "chat",
+            });
+          }
+        });
+      }
+      seenReqIdsRef.current = new Set(reqs.map((r) => r.id));
+      setIncomingRequests(reqs);
+    });
+    const unsubOut = subscribeToOutgoingRequests(uid, setOutgoingRequests);
+    const unsubChats = subscribeToMyChats(uid, (threads) => {
+      const prefs = getNotificationPrefs();
+      const firstRun = Object.keys(seenChatTimestampsRef.current).length === 0;
+      threads.forEach((t) => {
+        const ms = t.lastMessageAt?.seconds
+          ? Number(t.lastMessageAt.seconds) * 1000
+          : 0;
+        const prevMs = seenChatTimestampsRef.current[t.id] || 0;
+        const unread = Number(t.unreadBy?.[uid] || 0);
+        if (!firstRun && ms > prevMs && t.lastSenderId !== uid && unread > 0 && prefs.chat !== false) {
+          const otherUid = t.participants.find((id) => id !== uid);
+          const title = "Nuevo mensaje en StreamFlow";
+          const body = t.lastMessageText || "Tienes un mensaje nuevo.";
+          sendBrowserNotification(title, body, `chat-${t.id}`, otherUid ? { chatFriendUid: otherUid } : undefined);
+          emitLiveReleaseToast({
+            id: `chat-${t.id}-${ms}`,
+            title,
+            body,
+            kind: "chat",
+            chatFriendUid: otherUid,
+          });
+        }
+        if (ms > prevMs) seenChatTimestampsRef.current[t.id] = ms;
+      });
+      setChats(threads);
+    });
+
+    const presenceTimer = window.setInterval(() => {
+      if (!document.hidden) void touchPresence();
+    }, 120_000);
+
+    return () => {
+      unsubFriends();
+      unsubIn();
+      unsubOut();
+      unsubChats();
+      window.clearInterval(presenceTimer);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -247,7 +376,6 @@ export default function Home({
     });
   }, [content]);
 
-  // Honor `?q=...` URL search parameter (SEO SearchAction)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -309,7 +437,16 @@ export default function Home({
 
   const isAdmin = isAdminEmail(user?.email);
 
-  // Global keyboard shortcuts: Ctrl+K / "/", "?", Escape
+  const openChatHub = useCallback(
+    (tab: "chats" | "friends" | "requests" | "search" = "chats", friendUid?: string) => {
+      setChatInitialTab(tab);
+      setChatInitialUid(friendUid || null);
+      setChatOpen(true);
+    },
+    []
+  );
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -325,13 +462,13 @@ export default function Home({
         return;
       }
 
-      if (e.key === "/" && !isTyping && !selectedVideoItem && !isMusicPlayerOpen && !accountOpen) {
+      if (e.key === "/" && !isTyping && !selectedVideoItem && !isMusicPlayerOpen && !accountOpen && !chatOpen) {
         e.preventDefault();
         setCommandOpen(true);
         return;
       }
 
-      if (e.key === "?" && !isTyping && !commandOpen && !selectedVideoItem && !isMusicPlayerOpen) {
+      if (e.key === "?" && !isTyping && !commandOpen && !selectedVideoItem && !isMusicPlayerOpen && !chatOpen) {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
         return;
@@ -345,15 +482,15 @@ export default function Home({
     };
     window.addEventListener("keydown", handleGlobalShortcuts);
     return () => window.removeEventListener("keydown", handleGlobalShortcuts);
-  }, [selectedVideoItem, isMusicPlayerOpen, accountOpen, commandOpen, shortcutsOpen, playlistMenuTrackId]);
+  }, [selectedVideoItem, isMusicPlayerOpen, accountOpen, commandOpen, shortcutsOpen, playlistMenuTrackId, chatOpen]);
 
   useEffect(() => {
     document.body.style.overflow =
-      selectedVideoItem || isMusicPlayerOpen || commandOpen ? "hidden" : "";
+      selectedVideoItem || isMusicPlayerOpen || commandOpen || chatOpen ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [selectedVideoItem, isMusicPlayerOpen, commandOpen]);
+  }, [selectedVideoItem, isMusicPlayerOpen, commandOpen, chatOpen]);
 
   const categories = useMemo(() => {
     const base = [
@@ -373,8 +510,9 @@ export default function Home({
       if (!adultState.unlocked && (isAdultContentItem(item) || isAdultCategory(item.category))) {
         return;
       }
-      if (item.category && !base.includes(item.category)) {
-        custom.add(item.category);
+      const cat = getPrimaryShelfCategory(item);
+      if (cat && !base.includes(cat)) {
+        custom.add(cat);
       }
     });
     return [...base, ...Array.from(custom)];
@@ -416,9 +554,9 @@ export default function Home({
       case "Series":
         return <Tv className="w-4 h-4 text-zinc-200" />;
       case "Música":
-        return <Music className="w-4 h-4 text-purple-300" />;
+        return <Music className="w-4 h-4 text-zinc-200" />;
       case "Anime":
-        return <Sparkles className="w-4 h-4 text-purple-300" />;
+        return <Sparkles className="w-4 h-4 text-zinc-200" />;
       case "Doramas":
         return <Heart className="w-4 h-4 text-zinc-200" />;
       case "Videos Random":
@@ -464,13 +602,13 @@ export default function Home({
 
       let matchesCategory = true;
       if (activeFilter === "Movies") {
-        matchesCategory = item.type === "movie" || item.category === "Movies";
+        matchesCategory = getPrimaryShelfCategory(item) === "Movies" || item.type === "movie";
       } else if (activeFilter === "Series") {
-        matchesCategory = item.type === "series" || item.category === "Series";
+        matchesCategory = getPrimaryShelfCategory(item) === "Series" || item.type === "series";
       } else if (activeFilter === "Música") {
-        matchesCategory = item.type === "music" || item.category === "Música";
+        matchesCategory = item.type === "music" || getPrimaryShelfCategory(item) === "Música";
       } else if (activeFilter !== "All") {
-        matchesCategory = item.category === activeFilter;
+        matchesCategory = getPrimaryShelfCategory(item) === activeFilter;
       }
 
       return matchesSearch && matchesCategory;
@@ -484,7 +622,7 @@ export default function Home({
     return filtered;
   }, [safeCatalog, searchQuery, activeFilter, sortBy]);
 
-  // 1. Hero Featured Item (honors isFeatured flag first)
+  // Hero Featured Item
   const featuredItem = useMemo(() => {
     if (safeCatalog.length === 0) return null;
     const pinned = safeCatalog.find((i) => i.isFeatured);
@@ -503,10 +641,10 @@ export default function Home({
     return parseImageUrl(featuredItem.posterUrl) || cinemaDefaultPoster;
   }, [featuredItem]);
 
-  // 2. Continuar viendo (unfinished progress entries sorted by updatedAt desc)
+  // Continue Watching (ONLY rendered INSIDE VideoPlayer — never on Home!)
   const continueWatchingItems = useMemo(() => {
     const entries = Object.values(progressMap)
-      .filter((p) => p && p.lastTime >= 15 && !p.completed)
+      .filter((p) => p && p.lastTime >= 10 && !p.completed)
       .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
 
     const result: Array<{ item: ContentItem; progress: UserProgress }> = [];
@@ -520,14 +658,14 @@ export default function Home({
     return result;
   }, [progressMap, safeCatalog]);
 
-  // 3. Estrenos (newest releases across non-adult/allowed catalog)
+  // Estrenos (newest releases rail)
   const estrenosItems = useMemo(() => {
     return safeCatalog.filter((i) => i.type !== "music").slice(0, 14);
   }, [safeCatalog]);
 
-  // 5. Música Catalog & Playlist Resolution
+  // Música Catalog & Playlists
   const musicCatalog = useMemo(
-    () => safeCatalog.filter((i) => i.type === "music" || i.category === "Música"),
+    () => safeCatalog.filter((i) => i.type === "music" || getPrimaryShelfCategory(i) === "Música"),
     [safeCatalog]
   );
 
@@ -554,9 +692,15 @@ export default function Home({
   }, [visibleMusicTracks]);
 
   const notifications = useMemo(
-    () => buildCatalogNotifications(content, Boolean(user), adultState.unlocked),
-    [content, user, adultState.unlocked]
+    () => buildCatalogNotifications(content, Boolean(user), adultState.unlocked, announcements),
+    [content, user, adultState.unlocked, announcements]
   );
+
+  const totalSocialBadge = useMemo(() => {
+    if (!user) return 0;
+    const unreadMsgs = chats.reduce((sum, c) => sum + Number(c.unreadBy?.[user.uid] || 0), 0);
+    return unreadMsgs + incomingRequests.length;
+  }, [chats, incomingRequests, user]);
 
   const launchContentPlayer = useCallback(
     (item: ContentItem, queueOverride?: ContentItem[]) => {
@@ -600,7 +744,19 @@ export default function Home({
     [adultState.unlocked, launchContentPlayer]
   );
 
-  // Open deep-linked `/ver/:contentId` once content loads
+  // Android APK notification tap deep-link handler
+  useEffect(() => {
+    return registerNativeNotificationTapHandler((extra) => {
+      if (extra.contentId) {
+        const found = content.find((c) => c.id === extra.contentId);
+        if (found) handleOpenItem(found);
+      } else if (extra.chatFriendUid) {
+        openChatHub("chats", extra.chatFriendUid);
+      }
+    });
+  }, [content, handleOpenItem, openChatHub]);
+
+  // Open deep-linked `/ver/:contentId`
   useEffect(() => {
     if (!initialContentId || deepLinkOpenedRef.current === initialContentId) return;
     const target = content.find((c) => c.id === initialContentId);
@@ -629,17 +785,14 @@ export default function Home({
     toggleMyList(item.id);
   }, []);
 
-  const handleDismissProgress = useCallback(
-    async (_e: React.MouseEvent, item: ContentItem) => {
-      setProgressMap((prev) => {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
-      });
-      await dismissContinueWatching(item.id);
-    },
-    []
-  );
+  const handleDismissProgressById = useCallback(async (contentId: string) => {
+    setProgressMap((prev) => {
+      const next = { ...prev };
+      delete next[contentId];
+      return next;
+    });
+    await dismissContinueWatching(contentId);
+  }, []);
 
   const handleSurpriseMe = useCallback(() => {
     const pool = filteredContent.length > 0 ? filteredContent : safeCatalog;
@@ -659,7 +812,10 @@ export default function Home({
         [selectedVideoItem.id]: {
           contentId: selectedVideoItem.id,
           lastTime: Math.floor(time),
-          duration: duration && duration > 0 ? Math.floor(duration) : prev[selectedVideoItem.id]?.duration,
+          duration:
+            duration && duration > 0
+              ? Math.floor(duration)
+              : prev[selectedVideoItem.id]?.duration,
           completed,
           lastEpisode: activeEpisode?.number,
           updatedAt: Date.now(),
@@ -719,16 +875,30 @@ export default function Home({
     });
   };
 
-  const nonMusicCategories = useMemo(
-    () => categories.filter((c) => c !== "All" && c !== "Música"),
-    [categories]
-  );
+  // Deduplicated non-music category shelves (each item appears in its EXACT primary category ONLY!)
+  const groupedCategoryShelves = useMemo(() => {
+    const nonMusicCats = categories.filter((c) => c !== "All" && c !== "Música");
+    const bucket = new Map<string, ContentItem[]>();
+    nonMusicCats.forEach((c) => bucket.set(c, []));
+
+    const seenIds = new Set<string>();
+    filteredContent.forEach((item) => {
+      if (seenIds.has(item.id)) return;
+      if (item.type === "music" || getPrimaryShelfCategory(item) === "Música") return;
+      seenIds.add(item.id);
+      const primaryCat = getPrimaryShelfCategory(item);
+      if (!bucket.has(primaryCat)) bucket.set(primaryCat, []);
+      bucket.get(primaryCat)!.push(item);
+    });
+
+    return Array.from(bucket.entries()).filter(([, items]) => items.length > 0);
+  }, [categories, filteredContent]);
 
   return (
-    <div className="min-h-screen bg-black text-white selection:bg-purple-600/50 selection:text-white pb-24 overflow-x-hidden">
-      {/* Top Navigation Bar */}
+    <div className="min-h-screen bg-transparent text-white selection:bg-white/25 selection:text-white pb-mobile-nav overflow-x-hidden relative">
+      {/* Compact Monochrome Top Navigation Bar */}
       <nav className="fixed top-0 inset-x-0 z-50 bg-black/82 backdrop-blur-2xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
-        <div className="px-3 sm:px-6 md:px-10 py-3 flex items-center justify-between gap-3 max-w-[1440px] mx-auto">
+        <div className="h-14 sm:h-16 px-3 sm:px-6 md:px-10 flex items-center justify-between gap-2 sm:gap-4 max-w-[1440px] mx-auto">
           {/* Brand */}
           <div className="flex items-center gap-5 shrink-0">
             <button
@@ -741,11 +911,11 @@ export default function Home({
               className="flex items-center gap-2.5 cursor-pointer group shrink-0"
               title="StreamFlow · AuraCine - Inicio"
             >
-              <div className="w-8 h-8 rounded-xl bg-white text-black flex items-center justify-center font-black text-xs tracking-tighter ring-1 ring-purple-500/50 group-hover:scale-105 transition-transform">
+              <div className="w-8 h-8 rounded-xl bg-white text-black flex items-center justify-center font-black text-xs tracking-tighter group-hover:scale-105 transition-transform">
                 SF
               </div>
-              <div className="hidden xs:flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-lg sm:text-xl font-black tracking-tight text-white">
+              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-base sm:text-xl font-black tracking-tight text-white">
                   StreamFlow
                 </span>
                 <span className="text-[11px] font-semibold text-zinc-500 hidden md:inline">
@@ -775,16 +945,14 @@ export default function Home({
                   }}
                   className={cn(
                     "relative px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer",
-                    activeFilter === tab.id
-                      ? "text-white"
-                      : "text-zinc-400 hover:text-white"
+                    activeFilter === tab.id ? "text-white" : "text-zinc-400 hover:text-white"
                   )}
                 >
                   {activeFilter === tab.id && (
                     <motion.span
                       layoutId="nav-active-pill"
                       transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-white/10 border border-white/15 -z-10"
+                      className="absolute inset-0 rounded-xl bg-white/12 border border-white/20 -z-10"
                     />
                   )}
                   {tab.label}
@@ -793,12 +961,12 @@ export default function Home({
             </div>
           </div>
 
-          {/* Command Palette Trigger */}
-          <div className="flex-1 max-w-xs sm:max-w-sm md:max-w-md min-w-0">
+          {/* Desktop Command Search Trigger */}
+          <div className="hidden md:block flex-1 max-w-sm lg:max-w-md min-w-0">
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="w-full flex items-center justify-between gap-2 bg-[#0d0d10] hover:bg-[#141418] border border-white/12 hover:border-purple-400/50 rounded-full py-1.5 sm:py-2 px-3.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between gap-2 bg-[#0d0d10]/90 hover:bg-[#141418] border border-white/12 hover:border-white/35 rounded-full py-2 px-3.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
               aria-label="Abrir buscador inteligente"
             >
               <span className="flex items-center gap-2 min-w-0">
@@ -807,14 +975,40 @@ export default function Home({
                   {searchQuery ? searchQuery : "Buscar títulos o preguntar a la IA..."}
                 </span>
               </span>
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-black border border-white/15 text-[10px] font-mono text-zinc-400 shrink-0">
+              <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded bg-black border border-white/15 text-[10px] font-mono text-zinc-400 shrink-0">
                 Ctrl K
               </kbd>
             </button>
           </div>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Mobile quick search button */}
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="md:hidden w-9 h-9 rounded-xl bg-[#0d0d10] border border-white/12 text-zinc-200 flex items-center justify-center cursor-pointer"
+              aria-label="Buscar"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            {/* Desktop Chat & Friends button */}
+            <button
+              type="button"
+              onClick={() => openChatHub("chats")}
+              className="hidden lg:flex relative items-center gap-1.5 h-9 px-3 rounded-xl bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-200 hover:text-white text-xs font-bold transition-colors cursor-pointer"
+              title="Chat y Amigos"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span className="hidden xl:inline">Chat</span>
+              {totalSocialBadge > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-white text-black text-[10px] font-mono font-black flex items-center justify-center border border-black">
+                  {totalSocialBadge > 9 ? "9+" : totalSocialBadge}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
@@ -829,7 +1023,7 @@ export default function Home({
               <button
                 type="button"
                 onClick={() => setShowCountryPicker(!showCountryPicker)}
-                className="flex items-center gap-1.5 bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-white py-1.5 sm:py-2 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                className="flex items-center gap-1 bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-white h-9 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
                 title="Filtrar por país"
               >
                 <span className="text-sm">
@@ -838,7 +1032,7 @@ export default function Home({
                     : SUPPORTED_COUNTRIES.find((c) => c.code === selectedCountryFilter)
                         ?.flag || "🌎"}
                 </span>
-                <ChevronDown className="w-3 h-3 text-zinc-400" />
+                <ChevronDown className="w-3 h-3 text-zinc-400 hidden sm:inline" />
               </button>
 
               {showCountryPicker && (
@@ -847,7 +1041,7 @@ export default function Home({
                     className="fixed inset-0 z-40"
                     onClick={() => setShowCountryPicker(false)}
                   />
-                  <div className="absolute right-0 mt-2 z-50 w-56 bg-[#0a0a0c] border border-white/12 rounded-2xl shadow-2xl p-1.5 space-y-0.5 max-h-64 overflow-y-auto custom-scrollbar">
+                  <div className="absolute right-0 mt-2 z-50 w-56 bg-[#0a0a0c] border border-white/14 rounded-2xl shadow-2xl p-1.5 space-y-0.5 max-h-64 overflow-y-auto custom-scrollbar">
                     <p className="text-[10px] uppercase font-bold text-zinc-500 px-3 py-1.5">
                       País de Disponibilidad
                     </p>
@@ -900,77 +1094,48 @@ export default function Home({
               )}
             </div>
 
-            <PWAInstallButton />
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
 
             <NotificationCenter
               notifications={notifications}
               onOpenContent={handleOpenItem}
+              onOpenChatWith={(friendUid) => openChatHub("chats", friendUid)}
               onOpenAccountNotifications={() => {
                 setAccountSection("notifications");
                 setAccountOpen(true);
               }}
             />
 
-            <UserProfileMenu
-              user={user}
-              onOpenAccount={() => {
-                setAccountSection("overview");
-                setAccountOpen(true);
-              }}
-            />
+            <div className="hidden lg:block">
+              <UserProfileMenu
+                user={user}
+                onOpenAccount={() => {
+                  setAccountSection("overview");
+                  setAccountOpen(true);
+                }}
+              />
+            </div>
 
             {!user && (
               <button
                 type="button"
                 onClick={handleGoogleLogin}
                 disabled={isLoggingIn}
-                className="flex items-center gap-1.5 bg-white hover:bg-zinc-200 text-black px-3 py-1.5 sm:py-2 rounded-xl text-xs font-black transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                className="hidden sm:flex items-center gap-1.5 bg-white hover:bg-zinc-200 text-black px-3.5 h-9 rounded-xl text-xs font-black transition-colors cursor-pointer shrink-0 disabled:opacity-50"
               >
                 {isLoggingIn ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-black" />
-                ) : (
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.88c2.27-2.09 3.665-5.17 3.665-9.14z" />
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.04c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.24v3.13C3.26 21.36 7.33 24 12 24z" />
-                    <path fill="#FBBC05" d="M5.28 14.28c-.25-.72-.38-1.49-.38-2.28s.13-1.56.38-2.28V6.57H1.24C.45 8.14 0 9.92 0 12s.45 3.86 1.24 5.43l4.04-3.15z" />
-                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.24 6.57l4.04 3.15c.95-2.83 3.6-4.97 6.72-4.97z" />
-                  </svg>
-                )}
-                <span className="hidden xs:inline">{isLoggingIn ? "Accediendo..." : "Acceder"}</span>
+                ) : null}
+                <span>{isLoggingIn ? "Accediendo..." : "Acceder"}</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Mobile Quick Filter Bar */}
-        <div className="lg:hidden px-3 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {[
-            { id: "All", label: "Inicio" },
-            { id: "Movies", label: "Películas" },
-            { id: "Series", label: "Series" },
-            { id: "Música", label: "Música" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveFilter(tab.id);
-                setSearchQuery("");
-              }}
-              className={cn(
-                "px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
-                activeFilter === tab.id
-                  ? "bg-white text-black"
-                  : "bg-[#111114] text-zinc-400"
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
         {loginError && (
-          <div className="mx-4 sm:mx-8 mb-3 p-3 bg-red-950/90 border border-red-500/40 text-red-200 text-xs rounded-2xl flex items-center justify-between gap-3">
+          <div className="mx-3 sm:mx-8 mb-2.5 p-3 bg-red-950/90 border border-red-500/40 text-red-200 text-xs rounded-2xl flex items-center justify-between gap-3">
             <span>{loginError}</span>
             <button onClick={() => setLoginError(null)} className="text-red-300 hover:text-white p-1">
               <X className="w-4 h-4" />
@@ -988,7 +1153,7 @@ export default function Home({
             exit={{ opacity: 0, y: -12 }}
             className="fixed top-20 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-white text-black text-xs font-bold shadow-2xl flex items-center gap-1.5"
           >
-            <Check className="w-3.5 h-3.5 text-purple-600" />
+            <Check className="w-3.5 h-3.5 text-black" />
             <span>{shareFeedback}</span>
           </motion.div>
         )}
@@ -996,12 +1161,11 @@ export default function Home({
 
       {/* 1. HERO SHOWCASE */}
       {isLoading && content.length === 0 ? (
-        <header className="relative w-full overflow-hidden flex flex-col justify-end pt-32 sm:pt-36 pb-12 sm:pb-16 px-4 sm:px-8 md:px-12 min-h-[58vh] sm:min-h-[68vh] bg-black">
+        <header className="relative w-full overflow-hidden flex flex-col justify-end pt-24 sm:pt-32 pb-10 sm:pb-16 px-4 sm:px-8 md:px-12 min-h-[54vh] sm:min-h-[66vh] bg-transparent">
           <div className="max-w-3xl mx-auto md:mx-0 md:ml-[max(0px,calc((100vw-80rem)/2))] space-y-4 w-full">
             <div className="h-3.5 w-44 rounded-md aura-shimmer" />
             <div className="h-12 sm:h-16 w-3/4 max-w-lg rounded-xl aura-shimmer" />
             <div className="h-4 w-full max-w-xl rounded-lg aura-shimmer" />
-            <div className="h-4 w-2/3 max-w-md rounded-lg aura-shimmer" />
             <div className="flex items-center gap-3 pt-2">
               <div className="h-11 w-44 rounded-full aura-shimmer" />
               <div className="h-11 w-32 rounded-full aura-shimmer" />
@@ -1011,7 +1175,7 @@ export default function Home({
       ) : featuredItem ? (
         <header
           ref={heroRef}
-          className="relative w-full overflow-hidden flex flex-col justify-end pt-32 sm:pt-36 pb-12 sm:pb-16 px-4 sm:px-8 md:px-12 min-h-[60vh] sm:min-h-[70vh] bg-black"
+          className="relative w-full overflow-hidden flex flex-col justify-end pt-24 sm:pt-32 pb-10 sm:pb-16 px-4 sm:px-8 md:px-12 min-h-[56vh] sm:min-h-[68vh] bg-transparent"
         >
           <motion.div
             style={{ y: heroImageY }}
@@ -1019,7 +1183,7 @@ export default function Home({
           >
             <img
               src={featuredBackdropSrc}
-              className="w-full h-full object-cover object-center opacity-42 scale-105"
+              className="w-full h-full object-cover object-center opacity-38 scale-105"
               alt={featuredItem.title}
               referrerPolicy="no-referrer"
               decoding="async"
@@ -1027,20 +1191,19 @@ export default function Home({
                 (e.currentTarget as HTMLImageElement).src = cinemaDefaultPoster;
               }}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/62 to-black/28" />
-            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/58 to-transparent" />
-            <div className="absolute -bottom-12 left-1/4 w-[420px] h-[220px] bg-purple-700/14 rounded-full blur-[110px] pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/62 to-black/18" />
+            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/52 to-transparent" />
           </motion.div>
 
           <motion.div
             style={{ opacity: heroContentOpacity }}
-            initial={{ opacity: 0, y: 18 }}
+            initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 max-w-3xl mx-auto md:mx-0 md:ml-[max(0px,calc((100vw-80rem)/2))] space-y-4"
+            transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 max-w-3xl mx-auto md:mx-0 md:ml-[max(0px,calc((100vw-80rem)/2))] space-y-3.5 sm:space-y-4 w-full"
           >
-            <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-zinc-300">
-              <span className="text-purple-300">StreamFlow</span> · AuraCine ·{" "}
+            <p className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.18em] text-zinc-300">
+              <span className="text-white">StreamFlow</span> · AuraCine ·{" "}
               {featuredItem.type === "music"
                 ? "Música"
                 : featuredItem.type === "series"
@@ -1055,14 +1218,15 @@ export default function Home({
 
             <p className="text-zinc-300 text-sm sm:text-base line-clamp-3 max-w-2xl leading-relaxed">
               {featuredItem.description ||
-                "Reproducción fluida en alta definición con optimización para redes lentas, cine, series y música."}
+                "Reproducción fluida en alta definición con optimización para redes lentas, cine, series, música y chat con amigos."}
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+              <motion.button
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={() => handleOpenItem(featuredItem)}
-                className="bg-white hover:bg-zinc-200 text-black px-7 py-3 rounded-full font-black text-sm flex items-center gap-2 transition-all active:scale-95 shadow-2xl cursor-pointer"
+                className="relative bg-white hover:bg-zinc-200 text-black px-6 sm:px-7 py-3 rounded-full font-black text-xs sm:text-sm flex items-center gap-2 transition-colors shadow-2xl cursor-pointer min-h-[44px]"
               >
                 {featuredItem.type === "music" ? (
                   <>
@@ -1073,27 +1237,38 @@ export default function Home({
                     <Play className="fill-current w-4 h-4" /> Reproducir ahora
                   </>
                 )}
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={() => toggleMyList(featuredItem.id)}
                 className={cn(
-                  "px-5 py-3 rounded-full font-bold text-sm flex items-center gap-2 transition-colors border cursor-pointer backdrop-blur-md",
+                  "px-4 sm:px-5 py-3 rounded-full font-bold text-xs sm:text-sm flex items-center gap-2 transition-colors border cursor-pointer backdrop-blur-md min-h-[44px]",
                   myListIds.includes(featuredItem.id)
-                    ? "bg-purple-600/25 border-purple-400/60 text-white"
+                    ? "bg-white/20 border-white/50 text-white"
                     : "bg-white/8 hover:bg-white/15 text-white border-white/18"
                 )}
               >
                 <Heart
                   className={cn(
                     "w-4 h-4",
-                    myListIds.includes(featuredItem.id) && "fill-current text-purple-300"
+                    myListIds.includes(featuredItem.id) && "fill-current text-white"
                   )}
                 />
                 <span>
                   {myListIds.includes(featuredItem.id) ? "En Favoritos" : "Favoritos"}
                 </span>
+              </motion.button>
+
+              <button
+                type="button"
+                onClick={() => setShareItemToFriend(featuredItem)}
+                className="w-11 h-11 rounded-full bg-white/8 hover:bg-white/16 border border-white/18 text-zinc-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md"
+                title="Enviar a un amigo"
+                aria-label="Enviar a un amigo"
+              >
+                <Send className="w-4 h-4" />
               </button>
 
               <button
@@ -1109,16 +1284,16 @@ export default function Home({
           </motion.div>
         </header>
       ) : (
-        <header className="relative min-h-[44vh] w-full flex items-center justify-center p-8 pt-32 bg-black text-center">
+        <header className="relative min-h-[44vh] w-full flex items-center justify-center p-6 pt-28 bg-transparent text-center">
           <div className="max-w-xl space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-white/6 border border-white/12 flex items-center justify-center text-purple-400 mx-auto">
+            <div className="w-16 h-16 rounded-2xl bg-white/6 border border-white/12 flex items-center justify-center text-white mx-auto">
               <Film className="w-8 h-8" />
             </div>
             <h1 className="text-3xl sm:text-5xl font-black text-white text-balance">
               StreamFlow · AuraCine
             </h1>
             <p className="text-zinc-400 text-sm">
-              Películas, series, anime y música MP3 en un entorno puro y rápido.
+              Películas, series, anime y música MP3 bajo un cielo estrellado.
             </p>
             {isAdmin && (
               <button
@@ -1133,13 +1308,14 @@ export default function Home({
         </header>
       )}
 
-      {/* Main Content Flow: Continuar viendo → Estrenos → Categorías → Música */}
+      {/* Main Content Flow (NO "Continuar viendo" on Home — moved inside players!) */}
+      {/* Order: Hero → Estrenos → Categorías (deduplicated) → Música */}
       <main
         id="catalogo-secciones"
-        className="px-4 sm:px-8 md:px-12 space-y-14 relative z-20 pt-2 max-w-[1440px] mx-auto scroll-mt-24"
+        className="px-3.5 sm:px-8 md:px-12 space-y-12 sm:space-y-14 relative z-20 pt-2 max-w-[1440px] mx-auto scroll-mt-20"
       >
         {selectedCountryFilter !== "ALL" && (
-          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0a0c] border border-white/12 text-xs">
+          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0a0c]/90 backdrop-blur-md border border-white/12 text-xs">
             <span className="flex items-center gap-2 text-zinc-200">
               <span>{SUPPORTED_COUNTRIES.find((c) => c.code === selectedCountryFilter)?.flag}</span>
               <span>
@@ -1152,7 +1328,7 @@ export default function Home({
             <button
               type="button"
               onClick={() => setSelectedCountryFilter("ALL")}
-              className="text-purple-300 hover:text-white font-bold cursor-pointer"
+              className="text-white hover:text-zinc-300 font-bold cursor-pointer"
             >
               Ver todos
             </button>
@@ -1161,16 +1337,15 @@ export default function Home({
 
         {/* Skeleton */}
         {isLoading && content.length === 0 ? (
-          <div className="space-y-12">
+          <div className="space-y-10">
             {[0, 1].map((shelf) => (
               <section key={shelf} className="space-y-4">
                 <div className="h-6 w-48 rounded-lg aura-shimmer" />
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-5">
                   {[0, 1, 2, 3, 4, 5].map((card) => (
                     <div key={card} className="space-y-2.5">
                       <div className="aspect-[2/3] w-full rounded-2xl aura-shimmer" />
                       <div className="h-3.5 w-4/5 rounded aura-shimmer" />
-                      <div className="h-3 w-1/2 rounded aura-shimmer" />
                     </div>
                   ))}
                 </div>
@@ -1181,15 +1356,15 @@ export default function Home({
           /* Filtered Search Results View */
           <section className="space-y-6">
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-white/6 border border-white/10 text-purple-300">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2.5 rounded-xl bg-white/6 border border-white/10 text-white shrink-0">
                   <Search className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="text-[11px] text-zinc-500 font-bold uppercase tracking-wider">
                     Resultados
                   </span>
-                  <h2 className="text-xl sm:text-2xl font-black text-white">
+                  <h2 className="text-xl sm:text-2xl font-black text-white truncate">
                     "{searchQuery}"
                   </h2>
                 </div>
@@ -1197,14 +1372,14 @@ export default function Home({
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="bg-[#111114] hover:bg-zinc-900 text-zinc-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-white/12 cursor-pointer"
+                className="bg-[#111114] hover:bg-zinc-900 text-zinc-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-white/12 cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" /> Limpiar
               </button>
             </div>
 
             {filteredContent.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
                 {filteredContent.map((item) => (
                   <ContentCard
                     key={item.id}
@@ -1220,7 +1395,7 @@ export default function Home({
                 ))}
               </div>
             ) : (
-              <div className="text-center py-16 bg-[#0a0a0c] border border-white/10 rounded-3xl p-8 space-y-3">
+              <div className="text-center py-16 bg-[#0a0a0c]/90 border border-white/10 rounded-3xl p-8 space-y-3">
                 <Search className="w-10 h-10 text-zinc-700 mx-auto" />
                 <p className="text-white font-bold text-base">
                   Sin resultados para "{searchQuery}"
@@ -1237,96 +1412,29 @@ export default function Home({
           </section>
         ) : (
           <>
-            {/* 2. CONTINUAR VIENDO */}
-            {continueWatchingItems.length > 0 && activeFilter === "All" && (
-              <motion.section
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.15 }}
-                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                className="space-y-4"
-              >
-                <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 rounded-xl bg-white/6 border border-white/10 text-purple-300">
-                      <Clock className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h2 className="text-xl sm:text-2xl font-black text-white">
-                        Continuar viendo
-                      </h2>
-                    </div>
-                  </div>
-                  <div className="hidden sm:flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => scrollRail("rail-continuar", "left")}
-                      className="w-8 h-8 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-300 flex items-center justify-center cursor-pointer"
-                      aria-label="Anterior"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollRail("rail-continuar", "right")}
-                      className="w-8 h-8 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-300 flex items-center justify-center cursor-pointer"
-                      aria-label="Siguiente"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  id="rail-continuar"
-                  className="flex gap-4 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory"
-                >
-                  {continueWatchingItems.map(({ item, progress }) => (
-                    <div
-                      key={item.id}
-                      className="w-[44vw] xs:w-[34vw] sm:w-[24vw] md:w-[19vw] lg:w-[15vw] max-w-[205px] shrink-0 snap-start"
-                    >
-                      <ContentCard
-                        item={item}
-                        onClick={handleOpenItem}
-                        isBookmarked={myListIds.includes(item.id)}
-                        onToggleBookmark={handleToggleFavorite}
-                        progressTime={progress.lastTime}
-                        progressDuration={progress.duration}
-                        onDismissProgress={handleDismissProgress}
-                        isAdultBlurred={isAdultContentItem(item) && adultState.unlocked && adultState.blurCovers}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </motion.section>
-            )}
-
-            {/* 3. ESTRENOS */}
+            {/* ESTRENOS */}
             {estrenosItems.length > 0 && activeFilter === "All" && (
               <motion.section
-                initial={{ opacity: 0, y: 16 }}
+                initial={{ opacity: 0, y: 18 }}
                 whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.15 }}
-                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                viewport={{ once: true, amount: 0.12 }}
+                transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-4"
               >
                 <div className="flex items-center justify-between border-b border-white/10 pb-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="p-2 rounded-xl bg-white/6 border border-white/10 text-purple-300">
+                    <div className="p-2 rounded-xl bg-white/8 border border-white/12 text-white">
                       <Flame className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h2 className="text-xl sm:text-2xl font-black text-white">
-                        Estrenos
-                      </h2>
-                    </div>
+                    <h2 className="text-xl sm:text-2xl font-black text-white">
+                      Estrenos
+                    </h2>
                   </div>
                   <div className="hidden sm:flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => scrollRail("rail-estrenos", "left")}
-                      className="w-8 h-8 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-300 flex items-center justify-center cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-200 flex items-center justify-center cursor-pointer"
                       aria-label="Anterior"
                     >
                       <ChevronLeft className="w-4 h-4" />
@@ -1334,7 +1442,7 @@ export default function Home({
                     <button
                       type="button"
                       onClick={() => scrollRail("rail-estrenos", "right")}
-                      className="w-8 h-8 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-300 flex items-center justify-center cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-200 flex items-center justify-center cursor-pointer"
                       aria-label="Siguiente"
                     >
                       <ChevronRight className="w-4 h-4" />
@@ -1344,12 +1452,12 @@ export default function Home({
 
                 <div
                   id="rail-estrenos"
-                  className="flex gap-4 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory"
+                  className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory"
                 >
                   {estrenosItems.map((item) => (
                     <div
                       key={item.id}
-                      className="w-[44vw] xs:w-[34vw] sm:w-[24vw] md:w-[19vw] lg:w-[15vw] max-w-[205px] shrink-0 snap-start"
+                      className="w-[42vw] sm:w-[24vw] md:w-[19vw] lg:w-[15vw] max-w-[205px] shrink-0 snap-start"
                     >
                       <ContentCard
                         item={item}
@@ -1367,10 +1475,9 @@ export default function Home({
               </motion.section>
             )}
 
-            {/* 4. CATEGORÍAS */}
+            {/* CATEGORÍAS (strictly deduplicated per item's exact primary category) */}
             {safeCatalog.length > 0 && (
-              <section id="seccion-categorias" className="space-y-8 scroll-mt-24">
-                {/* Category Filter Bar */}
+              <section id="seccion-categorias" className="space-y-8 scroll-mt-20">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
                     {categories.map((cat) => {
@@ -1381,16 +1488,16 @@ export default function Home({
                           type="button"
                           onClick={() => setActiveFilter(cat)}
                           className={cn(
-                            "relative px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer border",
+                            "relative min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer border",
                             active
                               ? "text-black border-white"
-                              : "bg-[#0d0d10] text-zinc-400 hover:text-white border-white/10"
+                              : "bg-[#0d0d10]/90 text-zinc-400 hover:text-white border-white/10"
                           )}
                         >
                           {active && (
                             <motion.span
                               layoutId="category-active-pill"
-                              transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                              transition={{ type: "spring", stiffness: 420, damping: 32 }}
                               className="absolute inset-0 bg-white rounded-xl -z-10"
                             />
                           )}
@@ -1400,7 +1507,7 @@ export default function Home({
                     })}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 overflow-x-auto no-scrollbar">
                     <button
                       type="button"
                       onClick={() => {
@@ -1412,10 +1519,10 @@ export default function Home({
                         }
                       }}
                       className={cn(
-                        "h-8 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        "h-9 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
                         adultState.unlocked
                           ? "bg-rose-600/20 hover:bg-rose-600/35 border-rose-500/45 text-rose-200"
-                          : "bg-[#0d0d10] hover:bg-zinc-900 border-white/12 text-zinc-300 hover:text-white"
+                          : "bg-[#0d0d10]/90 hover:bg-zinc-900 border-white/12 text-zinc-300 hover:text-white"
                       )}
                       title={
                         adultState.unlocked
@@ -1436,17 +1543,17 @@ export default function Home({
                       onClick={() =>
                         setSortBy((prev) => (prev === "recent" ? "alpha" : "recent"))
                       }
-                      className="h-8 px-3 rounded-xl bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="h-9 px-3 rounded-xl bg-[#0d0d10]/90 hover:bg-zinc-900 border border-white/12 text-zinc-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       title="Cambiar orden"
                     >
-                      <ArrowUpDown className="w-3.5 h-3.5 text-purple-300" />
+                      <ArrowUpDown className="w-3.5 h-3.5 text-zinc-300" />
                       <span>{sortBy === "recent" ? "Recientes" : "A–Z"}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleSurpriseMe}
-                      className="h-8 px-3.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-100 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="h-9 px-3.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       title="Reproducir algo aleatorio"
                     >
                       <Shuffle className="w-3.5 h-3.5" />
@@ -1458,13 +1565,13 @@ export default function Home({
                 {/* Filtered Single Category Grid */}
                 {activeFilter !== "All" && activeFilter !== "Música" ? (
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-2 rounded-xl bg-white/6 border border-white/10">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="p-2 rounded-xl bg-white/6 border border-white/10 shrink-0">
                           {getCategoryIcon(activeFilter)}
                         </div>
-                        <div>
-                          <h2 className="text-xl sm:text-2xl font-black text-white">
+                        <div className="min-w-0">
+                          <h2 className="text-xl sm:text-2xl font-black text-white truncate">
                             {getCategoryTitle(activeFilter)}
                           </h2>
                           <p className="text-xs text-zinc-500 tabular-nums">
@@ -1474,7 +1581,7 @@ export default function Home({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         {isAdultCategory(activeFilter) && (
                           <button
                             type="button"
@@ -1503,7 +1610,7 @@ export default function Home({
                     </div>
 
                     {filteredContent.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
                         {filteredContent.map((item) => (
                           <ContentCard
                             key={item.id}
@@ -1519,7 +1626,7 @@ export default function Home({
                         ))}
                       </div>
                     ) : (
-                      <div className="text-center py-14 bg-[#0a0a0c] border border-white/10 rounded-3xl space-y-3">
+                      <div className="text-center py-14 bg-[#0a0a0c]/90 border border-white/10 rounded-3xl space-y-3">
                         <p className="text-white font-bold text-sm">
                           No hay títulos en esta categoría todavía.
                         </p>
@@ -1527,85 +1634,76 @@ export default function Home({
                     )}
                   </div>
                 ) : activeFilter === "All" ? (
-                  /* Non-music Category Shelves */
+                  /* Deduplicated Category Shelves */
                   <div className="space-y-12">
-                    {nonMusicCategories.map((cat) => {
-                      const catContent = filteredContent.filter(
-                        (i) =>
-                          i.category === cat ||
-                          (cat === "Movies" && i.type === "movie") ||
-                          (cat === "Series" && i.type === "series")
-                      );
-                      const uniqueContent = Array.from(
-                        new Map(catContent.map((i) => [i.id, i])).values()
-                      );
-                      if (uniqueContent.length === 0) return null;
-
-                      return (
-                        <motion.div
-                          key={cat}
-                          initial={{ opacity: 0, y: 14 }}
-                          whileInView={{ opacity: 1, y: 0 }}
-                          viewport={{ once: true, amount: 0.1 }}
-                          transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-                          className="space-y-4"
-                        >
-                          <div className="flex items-center justify-between border-b border-white/8 pb-2.5">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-                                {getCategoryIcon(cat)}
-                              </div>
-                              <h2 className="text-lg sm:text-xl font-black text-white">
-                                {getCategoryTitle(cat)}
-                              </h2>
+                    {groupedCategoryShelves.map(([cat, uniqueContent]) => (
+                      <motion.div
+                        key={cat}
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.08 }}
+                        transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                        className="space-y-4"
+                      >
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="p-2 rounded-xl bg-white/6 border border-white/10 shrink-0">
+                              {getCategoryIcon(cat)}
                             </div>
+                            <h2 className="text-lg sm:text-xl font-black text-white truncate">
+                              {getCategoryTitle(cat)}
+                            </h2>
+                          </div>
 
-                            <div className="flex items-center gap-3">
-                              {isAdultCategory(cat) && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleAdultBlurCovers()}
-                                  className="px-2.5 py-1 rounded-xl bg-rose-600/20 border border-rose-500/35 text-rose-100 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                                >
-                                  {adultState.blurCovers ? (
-                                    <><Eye className="w-3 h-3" /> Mostrar</>
-                                  ) : (
-                                    <><EyeOff className="w-3 h-3" /> Borrosas</>
-                                  )}
-                                </button>
-                              )}
-                              <span className="text-xs text-zinc-500 font-mono tabular-nums">
-                                {uniqueContent.length}
-                              </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            {isAdultCategory(cat) && (
                               <button
                                 type="button"
-                                onClick={() => setActiveFilter(cat)}
-                                className="text-xs font-bold text-zinc-300 hover:text-purple-300 flex items-center gap-1 cursor-pointer transition-colors"
+                                onClick={() => toggleAdultBlurCovers()}
+                                className="px-2.5 py-1 rounded-xl bg-rose-600/20 border border-rose-500/35 text-rose-100 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                               >
-                                <span>Ver más</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
+                                {adultState.blurCovers ? (
+                                  <>
+                                    <Eye className="w-3 h-3" /> Mostrar
+                                  </>
+                                ) : (
+                                  <>
+                                    <EyeOff className="w-3 h-3" /> Borrosas
+                                  </>
+                                )}
                               </button>
-                            </div>
+                            )}
+                            <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                              {uniqueContent.length}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveFilter(cat)}
+                              className="text-xs font-bold text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <span>Ver más</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
                           </div>
+                        </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5">
-                            {uniqueContent.slice(0, 14).map((item) => (
-                              <ContentCard
-                                key={item.id}
-                                item={item}
-                                onClick={handleOpenItem}
-                                isBookmarked={myListIds.includes(item.id)}
-                                onToggleBookmark={handleToggleFavorite}
-                                progressTime={progressMap[item.id]?.lastTime}
-                                progressDuration={progressMap[item.id]?.duration}
-                                isAdultLocked={isAdultContentItem(item) && !adultState.unlocked}
-                                isAdultBlurred={isAdultContentItem(item) && adultState.unlocked && adultState.blurCovers}
-                              />
-                            ))}
-                          </div>
-                        </motion.div>
-                      );
-                    })}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
+                          {uniqueContent.slice(0, 14).map((item) => (
+                            <ContentCard
+                              key={item.id}
+                              item={item}
+                              onClick={handleOpenItem}
+                              isBookmarked={myListIds.includes(item.id)}
+                              onToggleBookmark={handleToggleFavorite}
+                              progressTime={progressMap[item.id]?.lastTime}
+                              progressDuration={progressMap[item.id]?.duration}
+                              isAdultLocked={isAdultContentItem(item) && !adultState.unlocked}
+                              isAdultBlurred={isAdultContentItem(item) && adultState.unlocked && adultState.blurCovers}
+                            />
+                          ))}
+                        </div>
+                      </motion.div>
+                    ))}
 
                     {hasMore && (
                       <div className="flex justify-center pt-2">
@@ -1627,29 +1725,28 @@ export default function Home({
               </section>
             )}
 
-            {/* 5. MÚSICA HUB (Pure Black Dedicated Showcase with Playlists & Quick-Play Rows) */}
+            {/* MÚSICA HUB (Pure Black Monochrome with Playlists) */}
             {(musicCatalog.length > 0 || activeFilter === "Música") && (
               <motion.section
                 id="seccion-musica"
                 initial={{ opacity: 0, y: 18 }}
                 whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.1 }}
+                viewport={{ once: true, amount: 0.08 }}
                 transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="relative rounded-3xl p-5 sm:p-7 border border-white/12 overflow-hidden bg-[#070709] scroll-mt-24 space-y-6"
+                className="relative rounded-3xl p-4 sm:p-7 border border-white/12 overflow-hidden bg-[#070709]/92 backdrop-blur-md scroll-mt-20 space-y-6"
               >
                 <img
                   src={musicAmbientBackdrop}
                   alt=""
                   aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover opacity-14 pointer-events-none"
+                  className="absolute inset-0 w-full h-full object-cover opacity-10 grayscale pointer-events-none"
                 />
-                <div className="absolute inset-0 bg-gradient-to-b from-black/85 via-black/78 to-black/95 pointer-events-none" />
-                <div className="absolute -top-20 -right-16 w-80 h-80 bg-purple-700/16 rounded-full blur-[110px] pointer-events-none" />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/82 via-black/80 to-black/95 pointer-events-none" />
 
                 {/* Music Header */}
                 <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-white/6 border border-white/12 flex items-center justify-center text-purple-300 shrink-0">
+                    <div className="w-11 h-11 rounded-2xl bg-white/8 border border-white/15 flex items-center justify-center text-white shrink-0">
                       <Disc3 className="w-5 h-5" />
                     </div>
                     <div>
@@ -1657,7 +1754,7 @@ export default function Home({
                         Música
                       </h2>
                       <p className="text-xs text-zinc-400">
-                        Audio MP3 con listas personales, cola y controles de pantalla bloqueada
+                        Audio MP3 con listas personales, cola y pantalla bloqueada
                       </p>
                     </div>
                   </div>
@@ -1667,7 +1764,7 @@ export default function Home({
                       type="button"
                       onClick={() => setMusicGroupBy((prev) => (prev === "all" ? "artist" : "all"))}
                       className={cn(
-                        "h-8 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer",
+                        "h-9 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer",
                         musicGroupBy === "artist"
                           ? "bg-white text-black border-white"
                           : "bg-black/70 text-zinc-300 border-white/12 hover:text-white"
@@ -1685,7 +1782,7 @@ export default function Home({
                             visibleMusicTracks
                           )
                         }
-                        className="h-8 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                        className="h-9 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center gap-1.5 cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>Reproducir todo</span>
@@ -1717,7 +1814,7 @@ export default function Home({
                         className={cn(
                           "px-3 py-1.5 rounded-l-xl text-xs font-bold border transition-colors cursor-pointer",
                           selectedPlaylistId === pl.id
-                            ? "bg-purple-600 text-white border-purple-500"
+                            ? "bg-white text-black border-white"
                             : "bg-black/60 text-zinc-300 hover:text-white border-white/10"
                         )}
                       >
@@ -1746,7 +1843,7 @@ export default function Home({
                         onChange={(e) => setNewPlaylistName(e.target.value)}
                         placeholder="Nombre de lista..."
                         autoFocus
-                        className="h-8 px-3 rounded-xl bg-black border border-white/20 text-xs text-white outline-none focus:border-purple-400 w-40"
+                        className="h-8 px-3 rounded-xl bg-black border border-white/20 text-xs text-white outline-none focus:border-white w-40"
                       />
                       <button
                         type="submit"
@@ -1778,7 +1875,7 @@ export default function Home({
                   {visibleMusicTracks.length === 0 ? (
                     <div className="py-12 text-center text-xs text-zinc-500 bg-black/50 rounded-2xl border border-white/8">
                       {selectedPlaylist
-                        ? "Esta lista está vacía. Toca el botón + junto a cualquier canción para agregarla."
+                        ? "Esta lista está vacía. Toca + junto a cualquier canción para agregarla."
                         : "Aún no hay pistas musicales publicadas."}
                     </div>
                   ) : musicGroupBy === "artist" ? (
@@ -1789,20 +1886,19 @@ export default function Home({
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {tracks.map((track, idx) => {
-                            const cover =
-                              parseImageUrl(track.posterUrl) || musicVinylCover;
+                            const cover = parseImageUrl(track.posterUrl) || musicVinylCover;
                             const isFav = myListIds.includes(track.id);
                             return (
                               <div
                                 key={track.id}
-                                className="relative group flex items-center gap-3 p-2.5 rounded-2xl bg-black/60 hover:bg-white/8 border border-white/8 hover:border-purple-400/45 transition-all"
+                                className="relative group flex items-center gap-3 p-2.5 rounded-2xl bg-black/60 hover:bg-white/8 border border-white/8 hover:border-white/25 transition-all"
                               >
                                 <button
                                   type="button"
                                   onClick={() => launchContentPlayer(track, visibleMusicTracks)}
                                   className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
                                 >
-                                  <span className="w-5 text-[11px] font-mono text-zinc-600 text-center shrink-0">
+                                  <span className="w-5 text-[11px] font-mono text-zinc-500 text-center shrink-0">
                                     {idx + 1}
                                   </span>
                                   <img
@@ -1815,7 +1911,7 @@ export default function Home({
                                     className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/10"
                                   />
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-bold text-white truncate group-hover:text-purple-200">
+                                    <p className="text-sm font-bold text-white truncate">
                                       {track.title}
                                     </p>
                                     <p className="text-xs text-zinc-400 truncate">
@@ -1827,8 +1923,8 @@ export default function Home({
                                   type="button"
                                   onClick={() => toggleMyList(track.id)}
                                   className={cn(
-                                    "p-1.5 rounded-lg cursor-pointer transition-colors",
-                                    isFav ? "text-purple-400" : "text-zinc-500 hover:text-white"
+                                    "p-2 rounded-lg cursor-pointer transition-colors",
+                                    isFav ? "text-white" : "text-zinc-500 hover:text-white"
                                   )}
                                   aria-label="Favorito"
                                 >
@@ -1848,14 +1944,14 @@ export default function Home({
                         return (
                           <div
                             key={track.id}
-                            className="relative group flex items-center gap-3 p-2.5 rounded-2xl bg-black/60 hover:bg-white/8 border border-white/8 hover:border-purple-400/45 transition-all"
+                            className="relative group flex items-center gap-3 p-2.5 rounded-2xl bg-black/60 hover:bg-white/8 border border-white/8 hover:border-white/25 transition-all"
                           >
                             <button
                               type="button"
                               onClick={() => launchContentPlayer(track, visibleMusicTracks)}
                               className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
                             >
-                              <span className="w-5 text-[11px] font-mono text-zinc-600 text-center shrink-0">
+                              <span className="w-5 text-[11px] font-mono text-zinc-500 text-center shrink-0">
                                 {idx + 1}
                               </span>
                               <div className="relative w-11 h-11 shrink-0">
@@ -1873,7 +1969,7 @@ export default function Home({
                                 </div>
                               </div>
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-bold text-white truncate group-hover:text-purple-200">
+                                <p className="text-sm font-bold text-white truncate">
                                   {track.title}
                                 </p>
                                 <p className="text-xs text-zinc-400 truncate">
@@ -1883,7 +1979,17 @@ export default function Home({
                               </div>
                             </button>
 
-                            <div className="flex items-center gap-1 shrink-0 relative">
+                            <div className="flex items-center gap-0.5 shrink-0 relative">
+                              <button
+                                type="button"
+                                onClick={() => setShareItemToFriend(track)}
+                                title="Enviar a amigo"
+                                aria-label="Enviar a amigo"
+                                className="p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-white/10 cursor-pointer"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1893,7 +1999,7 @@ export default function Home({
                                 }
                                 title="Agregar a lista"
                                 aria-label="Agregar a lista"
-                                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/10 cursor-pointer"
+                                className="p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-white/10 cursor-pointer"
                               >
                                 <ListPlus className="w-4 h-4" />
                               </button>
@@ -1904,15 +2010,15 @@ export default function Home({
                                 title={isFav ? "En Favoritos" : "Guardar"}
                                 aria-label="Favorito"
                                 className={cn(
-                                  "p-1.5 rounded-lg cursor-pointer transition-colors",
-                                  isFav ? "text-purple-400" : "text-zinc-500 hover:text-white"
+                                  "p-2 rounded-lg cursor-pointer transition-colors",
+                                  isFav ? "text-white" : "text-zinc-500 hover:text-white"
                                 )}
                               >
                                 <Heart className={cn("w-4 h-4", isFav && "fill-current")} />
                               </button>
 
                               {playlistMenuTrackId === track.id && (
-                                <div className="absolute right-0 bottom-10 z-30 w-52 bg-[#0a0a0c] border border-white/15 rounded-2xl p-2 shadow-2xl space-y-1">
+                                <div className="absolute right-0 bottom-11 z-30 w-52 bg-[#0a0a0c] border border-white/18 rounded-2xl p-2 shadow-2xl space-y-1">
                                   <p className="text-[10px] font-bold uppercase text-zinc-500 px-2 py-1">
                                     Añadir a lista
                                   </p>
@@ -1924,7 +2030,7 @@ export default function Home({
                                         setPlaylistMenuTrackId(null);
                                         showShareToast(`Añadida a ${pl.name}`);
                                       }}
-                                      className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-purple-200 hover:bg-white/10 font-bold cursor-pointer"
+                                      className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-white hover:bg-white/10 font-bold cursor-pointer"
                                     >
                                       + Crear lista "Favoritas"
                                     </button>
@@ -1942,7 +2048,7 @@ export default function Home({
                                           className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs text-zinc-200 hover:bg-white/10 cursor-pointer"
                                         >
                                           <span className="truncate">{pl.name}</span>
-                                          {inPl && <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />}
+                                          {inPl && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
                                         </button>
                                       );
                                     })
@@ -1963,7 +2069,7 @@ export default function Home({
 
         {/* Empty Catalog */}
         {!isLoading && content.length === 0 && !hasConnectionError && (
-          <div className="text-center py-20 space-y-5 bg-[#0a0a0c] border border-white/10 rounded-3xl p-8 max-w-2xl mx-auto">
+          <div className="text-center py-20 space-y-5 bg-[#0a0a0c]/90 border border-white/10 rounded-3xl p-8 max-w-2xl mx-auto">
             <LayoutGrid className="w-12 h-12 text-zinc-700 mx-auto" />
             <div className="space-y-1.5">
               <p className="text-white text-lg font-bold">
@@ -1987,7 +2093,7 @@ export default function Home({
 
         {/* Connection Error */}
         {hasConnectionError && (
-          <div className="text-center py-16 space-y-4 bg-[#0a0a0c] border border-white/10 rounded-3xl p-8 max-w-xl mx-auto">
+          <div className="text-center py-16 space-y-4 bg-[#0a0a0c]/90 border border-white/10 rounded-3xl p-8 max-w-xl mx-auto">
             <p className="text-zinc-200 text-sm font-bold">
               No se pudo conectar con la base de datos
             </p>
@@ -2002,9 +2108,9 @@ export default function Home({
         )}
 
         {/* Footer */}
-        <footer className="pt-14 pb-8 border-t border-white/10 flex flex-col md:flex-row items-center justify-between gap-4 text-zinc-500 text-xs">
+        <footer className="pt-12 pb-6 border-t border-white/10 flex flex-col md:flex-row items-center justify-between gap-4 text-zinc-500 text-xs">
           <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-white text-black flex items-center justify-center font-black text-[11px] tracking-tighter ring-1 ring-purple-500/40">
+            <div className="w-7 h-7 rounded-lg bg-white text-black flex items-center justify-center font-black text-[11px] tracking-tighter">
               SF
             </div>
             <span className="font-black text-white">StreamFlow</span>
@@ -2023,8 +2129,8 @@ export default function Home({
               }}
               className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
             >
-              <Shield className="w-3.5 h-3.5 text-purple-400" />
-              <span>Política de Privacidad</span>
+              <Shield className="w-3.5 h-3.5 text-zinc-300" />
+              <span>Privacidad</span>
             </button>
 
             <button
@@ -2035,14 +2141,14 @@ export default function Home({
               }}
               className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-purple-400" />
-              <span>Términos y Condiciones</span>
+              <FileText className="w-3.5 h-3.5 text-zinc-300" />
+              <span>Términos</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
-              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="text-zinc-400 hover:text-white transition-colors hidden sm:flex items-center gap-1.5 cursor-pointer"
             >
               <Keyboard className="w-3.5 h-3.5 text-zinc-400" />
               <span>Atajos</span>
@@ -2052,7 +2158,7 @@ export default function Home({
               <button
                 type="button"
                 onClick={() => navigate("/admin-portal-secure")}
-                className="text-purple-300 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="text-white hover:text-zinc-300 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5" />
                 <span>Admin</span>
@@ -2062,7 +2168,80 @@ export default function Home({
         </footer>
       </main>
 
-      {/* Video Player Theater Modal */}
+      {/* Fixed Mobile Bottom Navigation Bar (Inicio, Buscar, Chat, Cuenta) */}
+      <nav
+        aria-label="Navegación móvil"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-black/92 backdrop-blur-2xl border-t border-white/12 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setCommandOpen(false);
+              setChatOpen(false);
+              setAccountOpen(false);
+              setActiveFilter("All");
+              setSearchQuery("");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className={cn(
+              "min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors cursor-pointer",
+              !commandOpen && !chatOpen && !accountOpen ? "text-white" : "text-zinc-500"
+            )}
+          >
+            <HomeIcon className="w-5 h-5" />
+            <span>Inicio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            className={cn(
+              "min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors cursor-pointer",
+              commandOpen ? "text-white" : "text-zinc-500"
+            )}
+          >
+            <Search className="w-5 h-5" />
+            <span>Buscar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openChatHub("chats")}
+            className={cn(
+              "relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors cursor-pointer",
+              chatOpen ? "text-white" : "text-zinc-500"
+            )}
+          >
+            <div className="relative">
+              <MessageSquare className="w-5 h-5" />
+              {totalSocialBadge > 0 && (
+                <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-white text-black text-[9px] font-black flex items-center justify-center border border-black tabular-nums">
+                  {totalSocialBadge > 9 ? "9+" : totalSocialBadge}
+                </span>
+              )}
+            </div>
+            <span>Chat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAccountSection("overview");
+              setAccountOpen(true);
+            }}
+            className={cn(
+              "min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors cursor-pointer",
+              accountOpen ? "text-white" : "text-zinc-500"
+            )}
+          >
+            <UserIcon className="w-5 h-5" />
+            <span>Cuenta</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Video Player Theater Modal (includes Continuar viendo inside the player!) */}
       <AnimatePresence>
         {selectedVideoItem && (
           <motion.div
@@ -2070,48 +2249,59 @@ export default function Home({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 bg-black/94 backdrop-blur-2xl flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto"
+            className="fixed inset-0 z-[60] bg-black/95 backdrop-blur-2xl flex items-end sm:items-center justify-center sm:p-4 md:p-6 overflow-y-auto"
             onClick={() => setSelectedVideoItem(null)}
             onContextMenu={(e) => e.preventDefault()}
           >
             <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+              initial={{ scale: 0.96, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 16 }}
-              transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ scale: 0.96, opacity: 0, y: 16 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-5xl bg-[#0a0a0c] border border-white/12 rounded-3xl overflow-hidden shadow-[0_24px_90px_rgba(0,0,0,0.95)] flex flex-col max-h-[94vh] relative"
+              className="w-full sm:max-w-5xl bg-[#0a0a0c] border-t sm:border border-white/14 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-[0_24px_90px_rgba(0,0,0,0.95)] flex flex-col max-h-[96dvh] sm:max-h-[94vh] relative"
             >
               {/* Modal Top Bar */}
-              <div className="px-4 py-3 bg-black border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+              <div className="px-4 py-3 bg-black border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Film className="w-4 h-4 text-purple-400 shrink-0" />
+                  <Film className="w-4 h-4 text-white shrink-0" />
                   <h3 className="font-bold text-white text-sm truncate">
                     {selectedVideoItem.title}
                   </h3>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShareItemToFriend(selectedVideoItem)}
+                    className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title="Enviar a amigo"
+                    aria-label="Enviar a amigo"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleShareItem(selectedVideoItem)}
-                    className="w-8 h-8 rounded-full bg-white/6 hover:bg-white/14 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                     title="Compartir enlace"
+                    aria-label="Compartir enlace"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedVideoItem(null)}
-                    className="w-8 h-8 rounded-full bg-white/6 hover:bg-white/14 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                     title="Cerrar (Esc)"
+                    aria-label="Cerrar"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto custom-scrollbar">
+              <div className="flex-1 overflow-y-auto custom-scrollbar pb-[env(safe-area-inset-bottom)]">
                 <div
                   className="w-full bg-black relative select-none"
                   onContextMenu={(e) => e.preventDefault()}
@@ -2119,7 +2309,7 @@ export default function Home({
                   <Suspense
                     fallback={
                       <div className="aspect-video w-full bg-black flex items-center justify-center">
-                        <RefreshCw className="w-8 h-8 text-purple-400 animate-spin" />
+                        <RefreshCw className="w-8 h-8 text-white animate-spin" />
                       </div>
                     }
                   >
@@ -2143,6 +2333,10 @@ export default function Home({
                           ? () => handleSwitchEpisode(nextEpisodeInfo)
                           : undefined
                       }
+                      continueWatchingItems={continueWatchingItems}
+                      activeContentId={selectedVideoItem.id}
+                      onResumeItem={(item) => handleOpenItem(item)}
+                      onDismissContinueItem={(id) => void handleDismissProgressById(id)}
                     />
                   </Suspense>
                 </div>
@@ -2180,10 +2374,10 @@ export default function Home({
                                 type="button"
                                 disabled={!prevEp}
                                 onClick={() => prevEp && handleSwitchEpisode(prevEp)}
-                                className="h-10 px-3 rounded-xl bg-white/6 hover:bg-white/14 disabled:opacity-35 text-zinc-200 text-xs font-bold flex items-center gap-1 border border-white/12 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-zinc-200 text-xs font-bold flex items-center gap-1 border border-white/12 transition-colors cursor-pointer disabled:cursor-not-allowed"
                               >
                                 <ChevronLeft className="w-3.5 h-3.5" />
-                                <span className="hidden xs:inline">Anterior</span>
+                                <span>Anterior</span>
                               </button>
                               <button
                                 type="button"
@@ -2191,7 +2385,7 @@ export default function Home({
                                 onClick={() => nextEp && handleSwitchEpisode(nextEp)}
                                 className="h-10 px-3 rounded-xl bg-white hover:bg-zinc-200 disabled:opacity-35 text-black text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
                               >
-                                <span className="hidden xs:inline">Siguiente</span>
+                                <span>Siguiente</span>
                                 <ChevronRight className="w-3.5 h-3.5" />
                               </button>
                             </>
@@ -2204,15 +2398,14 @@ export default function Home({
                         className={cn(
                           "flex items-center gap-2 h-10 px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer border shrink-0",
                           myListIds.includes(selectedVideoItem.id)
-                            ? "bg-purple-600/25 text-white border-purple-400/60"
+                            ? "bg-white text-black border-white"
                             : "bg-white/6 text-zinc-300 hover:text-white border-white/12"
                         )}
                       >
                         <Heart
                           className={cn(
                             "w-3.5 h-3.5",
-                            myListIds.includes(selectedVideoItem.id) &&
-                              "fill-current text-purple-300"
+                            myListIds.includes(selectedVideoItem.id) && "fill-current"
                           )}
                         />
                         <span>
@@ -2235,7 +2428,7 @@ export default function Home({
                     selectedVideoItem.episodes.length > 0 && (
                       <div className="space-y-3 pt-2 border-t border-white/10">
                         <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                          <Layers className="w-4 h-4 text-purple-400" />
+                          <Layers className="w-4 h-4 text-zinc-300" />
                           Episodios ({selectedVideoItem.episodes.length})
                         </h4>
 
@@ -2248,7 +2441,7 @@ export default function Home({
                               className={cn(
                                 "flex items-center gap-3 p-3 rounded-2xl border text-left transition-colors cursor-pointer",
                                 activeEpisode?.number === ep.number
-                                  ? "bg-white/12 border-purple-400/70 text-white"
+                                  ? "bg-white/12 border-white/60 text-white"
                                   : "bg-[#111114] border-white/8 text-zinc-400 hover:border-white/20 hover:text-white"
                               )}
                             >
@@ -2272,7 +2465,7 @@ export default function Home({
                                 </span>
                               </div>
                               {activeEpisode?.number === ep.number && (
-                                <Play className="w-3.5 h-3.5 text-purple-300 fill-current shrink-0" />
+                                <Play className="w-3.5 h-3.5 text-white fill-current shrink-0" />
                               )}
                             </button>
                           ))}
@@ -2301,9 +2494,43 @@ export default function Home({
             onSelectTrack={(track) => setSelectedMusicTrack(track)}
             myListIds={myListIds}
             onToggleMyList={(id) => toggleMyList(id)}
+            onShareToFriend={(track) => setShareItemToFriend(track)}
           />
         </Suspense>
       )}
+
+      {/* Real-Time Chat & Friends Modal */}
+      {chatOpen && (
+        <Suspense fallback={null}>
+          <ChatFriendsModal
+            isOpen={chatOpen}
+            onClose={() => setChatOpen(false)}
+            user={user}
+            catalog={safeCatalog}
+            onOpenContent={handleOpenItem}
+            onRequestSignIn={() => {
+              setAccountSection("overview");
+              setAccountOpen(true);
+            }}
+            friendships={friendships}
+            incomingRequests={incomingRequests}
+            outgoingRequests={outgoingRequests}
+            chats={chats}
+            initialTab={chatInitialTab}
+            initialChatUid={chatInitialUid}
+          />
+        </Suspense>
+      )}
+
+      {/* Quick Share-to-Friend Modal */}
+      <ShareToFriendModal
+        isOpen={Boolean(shareItemToFriend)}
+        onClose={() => setShareItemToFriend(null)}
+        item={shareItemToFriend}
+        user={user}
+        friendships={friendships}
+        onOpenChatWith={(uid) => openChatHub("chats", uid)}
+      />
 
       {/* Command Palette Search Modal */}
       <SearchCommandModal
@@ -2332,7 +2559,7 @@ export default function Home({
         </Suspense>
       )}
 
-      {/* Large Account Hub Modal */}
+      {/* Account Hub Modal */}
       {accountOpen && (
         <Suspense fallback={null}>
           <AccountModal

@@ -67,7 +67,7 @@ export default function UserProfileMenu({
       title="Cuenta y Perfil"
       className={cn(
         "flex items-center gap-2 py-1.5 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer border shrink-0",
-        "bg-[#140b27] hover:bg-[#1e103c] text-white border-purple-500/30 hover:border-purple-400/60"
+        "bg-[#0d0d10] hover:bg-white/10 text-white border-white/15 hover:border-white/35"
       )}
     >
       {user ? (
@@ -76,15 +76,15 @@ export default function UserProfileMenu({
             src={photoURL}
             alt={displayName}
             referrerPolicy="no-referrer"
-            className="w-6 h-6 rounded-full object-cover border border-purple-400/60 shrink-0"
+            className="w-6 h-6 rounded-full object-cover border border-white/30 shrink-0"
           />
         ) : (
-          <div className="w-6 h-6 rounded-full bg-purple-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+          <div className="w-6 h-6 rounded-full bg-white text-black text-[11px] font-black flex items-center justify-center shrink-0">
             {displayName.charAt(0).toUpperCase()}
           </div>
         )
       ) : (
-        <div className="w-6 h-6 rounded-full bg-purple-600/25 border border-purple-500/40 text-purple-300 flex items-center justify-center shrink-0">
+        <div className="w-6 h-6 rounded-full bg-white/10 border border-white/20 text-zinc-200 flex items-center justify-center shrink-0">
           <UserIcon className="w-3.5 h-3.5" />
         </div>
       )}

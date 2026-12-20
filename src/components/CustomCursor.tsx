@@ -6,15 +6,24 @@ const INTERACTIVE_SELECTOR =
 const TEXT_INPUT_SELECTOR =
   'input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="url"], input[type="number"], textarea, [contenteditable="true"]';
 
+interface Ripple {
+  id: number;
+  x: number;
+  y: number;
+}
+
 /**
- * Automatic desktop custom cursor (fine dot + smooth lagging outer ring).
- * Activates automatically on pointer-fine hover devices with zero toggle button.
+ * Upgraded automatic desktop custom cursor (pure white dot + silver trailing ring + click ripple).
+ * Activates automatically on pointer-fine desktops with zero toggle buttons and zero purple.
  * Safely disabled on touchscreens, APK, TV D-pad, iframes, and reduced-motion.
  */
 export default function CustomCursor() {
   const [enabled, setEnabled] = useState(false);
+  const [ripples, setRipples] = useState<Ripple[]>([]);
   const dotRef = useRef<HTMLDivElement | null>(null);
   const ringRef = useRef<HTMLDivElement | null>(null);
+  const haloRef = useRef<HTMLDivElement | null>(null);
+  const rippleIdRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -44,7 +53,8 @@ export default function CustomCursor() {
 
     const dotEl = dotRef.current;
     const ringEl = ringRef.current;
-    if (!dotEl || !ringEl) return;
+    const haloEl = haloRef.current;
+    if (!dotEl || !ringEl || !haloEl) return;
 
     document.documentElement.setAttribute("data-custom-cursor", "active");
 
@@ -52,6 +62,8 @@ export default function CustomCursor() {
     let targetY = window.innerHeight / 2;
     let ringX = targetX;
     let ringY = targetY;
+    let haloX = targetX;
+    let haloY = targetY;
     let visible = false;
     let hovering = false;
     let pressed = false;
@@ -61,34 +73,38 @@ export default function CustomCursor() {
 
     const applyVisuals = () => {
       const showCursor = visible && !overIframe;
-      dotEl.style.opacity = showCursor ? (overText ? "0.25" : "1") : "0";
-      ringEl.style.opacity = showCursor ? (overText ? "0.18" : "1") : "0";
+      dotEl.style.opacity = showCursor ? (overText ? "0.2" : "1") : "0";
+      ringEl.style.opacity = showCursor ? (overText ? "0.14" : "1") : "0";
+      haloEl.style.opacity = showCursor && !overText ? (hovering ? "0.42" : "0.18") : "0";
 
-      const dotScale = pressed ? 0.65 : hovering ? 1.45 : 1;
-      const ringScale = pressed ? 0.78 : hovering ? 1.45 : 1;
+      const dotScale = pressed ? 0.55 : hovering ? 1.35 : 1;
+      const ringScale = pressed ? 0.72 : hovering ? 1.55 : 1;
 
       dotEl.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -50%) scale(${dotScale})`;
       ringEl.style.transform = `translate3d(${ringX}px, ${ringY}px, 0) translate(-50%, -50%) scale(${ringScale})`;
+      haloEl.style.transform = `translate3d(${haloX}px, ${haloY}px, 0) translate(-50%, -50%) scale(${hovering ? 1.25 : 1})`;
 
-      if (hovering || pressed) {
-        ringEl.style.borderColor = pressed
-          ? "rgba(192, 132, 252, 0.95)"
-          : "rgba(168, 85, 247, 0.78)";
-        ringEl.style.backgroundColor = pressed
-          ? "rgba(168, 85, 247, 0.2)"
-          : "rgba(168, 85, 247, 0.1)";
-        dotEl.style.backgroundColor = hovering ? "#e9d5ff" : "#ffffff";
+      if (pressed) {
+        ringEl.style.borderColor = "rgba(255, 255, 255, 0.95)";
+        ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
+        ringEl.style.boxShadow = "0 0 22px rgba(255, 255, 255, 0.35)";
+      } else if (hovering) {
+        ringEl.style.borderColor = "rgba(255, 255, 255, 0.85)";
+        ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
+        ringEl.style.boxShadow = "0 0 20px rgba(255, 255, 255, 0.25)";
       } else {
-        ringEl.style.borderColor = "rgba(228, 228, 231, 0.42)";
+        ringEl.style.borderColor = "rgba(212, 212, 216, 0.45)";
         ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.02)";
-        dotEl.style.backgroundColor = "#ffffff";
+        ringEl.style.boxShadow = "0 0 12px rgba(255, 255, 255, 0.08)";
       }
     };
 
     const tick = () => {
-      const ease = pressed ? 0.34 : 0.2;
-      ringX += (targetX - ringX) * ease;
-      ringY += (targetY - ringY) * ease;
+      const easeRing = pressed ? 0.36 : hovering ? 0.24 : 0.19;
+      ringX += (targetX - ringX) * easeRing;
+      ringY += (targetY - ringY) * easeRing;
+      haloX += (targetX - haloX) * 0.09;
+      haloY += (targetY - haloY) * 0.09;
       applyVisuals();
       rafId = window.requestAnimationFrame(tick);
     };
@@ -103,6 +119,8 @@ export default function CustomCursor() {
       if (!visible) {
         ringX = targetX;
         ringY = targetY;
+        haloX = targetX;
+        haloY = targetY;
       }
       visible = true;
 
@@ -122,6 +140,13 @@ export default function CustomCursor() {
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
       pressed = true;
+      const id = ++rippleIdRef.current;
+      const x = e.clientX;
+      const y = e.clientY;
+      setRipples((prev) => [...prev.slice(-3), { id, x, y }]);
+      window.setTimeout(() => {
+        setRipples((prev) => prev.filter((r) => r.id !== id));
+      }, 460);
     };
 
     const onPointerUp = () => {
@@ -163,21 +188,43 @@ export default function CustomCursor() {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-[9999] overflow-hidden"
     >
+      {/* Click expansion ripples */}
+      {ripples.map((r) => (
+        <div
+          key={r.id}
+          className="cursor-ripple fixed top-0 left-0 h-10 w-10 rounded-full border border-white/60"
+          style={{ left: r.x, top: r.y }}
+        />
+      ))}
+
+      {/* Soft ambient silver halo following gently */}
       <div
-        ref={ringRef}
-        className="fixed top-0 left-0 h-8 w-8 rounded-full border will-change-transform transition-[opacity,border-color,background-color] duration-150 ease-out"
+        ref={haloRef}
+        className="fixed top-0 left-0 h-20 w-20 rounded-full will-change-transform transition-opacity duration-200"
         style={{
           opacity: 0,
-          borderColor: "rgba(228, 228, 231, 0.42)",
-          boxShadow: "0 0 18px rgba(168, 85, 247, 0.16)",
+          background:
+            "radial-gradient(circle, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.04) 45%, transparent 72%)",
         }}
       />
+
+      {/* Smooth trailing silver outer ring */}
       <div
-        ref={dotRef}
-        className="fixed top-0 left-0 h-1.5 w-1.5 rounded-full bg-white will-change-transform transition-[opacity,background-color] duration-100 ease-out"
+        ref={ringRef}
+        className="fixed top-0 left-0 h-8 w-8 rounded-full border will-change-transform transition-[opacity,border-color,background-color,box-shadow] duration-150 ease-out"
         style={{
           opacity: 0,
-          boxShadow: "0 0 8px rgba(255, 255, 255, 0.85), 0 0 14px rgba(168, 85, 247, 0.55)",
+          borderColor: "rgba(212, 212, 216, 0.45)",
+        }}
+      />
+
+      {/* Precision white center dot */}
+      <div
+        ref={dotRef}
+        className="fixed top-0 left-0 h-1.5 w-1.5 rounded-full bg-white will-change-transform transition-opacity duration-100 ease-out"
+        style={{
+          opacity: 0,
+          boxShadow: "0 0 10px rgba(255, 255, 255, 0.95)",
         }}
       />
     </div>

@@ -27,6 +27,11 @@ import {
   MailCheck,
   LogOut,
   Star,
+  Megaphone,
+  AlertTriangle,
+  CheckSquare,
+  Square,
+  Send,
 } from "lucide-react";
 import {
   auth,
@@ -51,8 +56,14 @@ import {
   doc,
   serverTimestamp,
 } from "firebase/firestore";
-import { subscribeToCatalog, buildSearchKeywords } from "@/src/lib/catalogCache";
+import { subscribeToCatalog, buildSearchKeywords, normalizeSearchText } from "@/src/lib/catalogCache";
 import {
+  publishAnnouncement,
+  deleteAnnouncement,
+  subscribeToAnnouncements,
+} from "@/src/lib/announcements";
+import {
+  AppAnnouncement,
   ContentItem,
   Server,
   Episode,
@@ -82,7 +93,7 @@ const ALL_COUNTRY_CODES = SUPPORTED_COUNTRIES.map((c) => c.code);
 
 export default function AdminPanel() {
   const navigate = useNavigate();
-  const [activeAdminTab, setActiveAdminTab] = useState<"dashboard" | "catalog">(
+  const [activeAdminTab, setActiveAdminTab] = useState<"dashboard" | "catalog" | "announcements">(
     "dashboard"
   );
   const [content, setContent] = useState<ContentItem[]>([]);
@@ -132,6 +143,18 @@ export default function AdminPanel() {
   } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [adminSearchQuery, setAdminSearchQuery] = useState("");
+  const [catalogFilter, setCatalogFilter] = useState<"all" | "duplicates" | "health">("all");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCategory, setBulkCategory] = useState<string>("Movies");
+  const [isBulkRunning, setIsBulkRunning] = useState(false);
+
+  // Broadcast Announcements State
+  const [announcements, setAnnouncements] = useState<AppAnnouncement[]>([]);
+  const [annTitle, setAnnTitle] = useState("");
+  const [annBody, setAnnBody] = useState("");
+  const [annKind, setAnnKind] = useState<"announcement" | "release" | "music">("announcement");
+  const [isSendingAnn, setIsSendingAnn] = useState(false);
+
   const [permDiag, setPermDiag] = useState<AdminPermissionDiagnostic | null>(null);
   const [isCheckingPerms, setIsCheckingPerms] = useState(false);
   const [isSendingVerification, setIsSendingVerification] = useState(false);
@@ -220,7 +243,12 @@ export default function AdminPanel() {
       }
     });
 
-    return () => unsubscribe();
+    const unsubAnn = subscribeToAnnouncements((list) => setAnnouncements(list));
+
+    return () => {
+      unsubscribe();
+      unsubAnn();
+    };
   }, []);
 
   useEffect(() => {
@@ -561,8 +589,26 @@ export default function AdminPanel() {
         await updateDoc(doc(db, "content", isEditingId), payload);
         showToast(`"${title}" actualizado con éxito`, "success");
       } else {
-        await addDoc(collection(db, "content"), payload);
-        showToast(`"${title}" publicado con éxito en el catálogo`, "success");
+        const createdRef = await addDoc(collection(db, "content"), payload);
+        // Auto-broadcast non-adult new releases to Web & APK notifications
+        const isAdult = finalCategory.toLowerCase().includes("adult") || finalCategory.includes("+18");
+        if (!isAdult) {
+          void publishAnnouncement({
+            title:
+              type === "music"
+                ? `Nueva canción: ${title.trim()}`
+                : type === "series"
+                ? `Nueva serie: ${title.trim()}`
+                : `Nuevo estreno: ${title.trim()}`,
+            body: description.trim()
+              ? description.trim().slice(0, 140)
+              : `Disponible ahora en ${finalCategory} en StreamFlow · AuraCine.`,
+            kind: type === "music" ? "music" : "release",
+            contentId: createdRef.id,
+            posterUrl: optimizedPoster.startsWith("http") ? optimizedPoster : undefined,
+          }).catch(() => {});
+        }
+        showToast(`"${title}" publicado y notificado a los usuarios`, "success");
       }
       resetForm();
     } catch (error) {
@@ -662,8 +708,130 @@ export default function AdminPanel() {
     }
   };
 
+  // Duplicate & Health Diagnostics
+  const duplicateIds = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    content.forEach((item) => {
+      const key = `${normalizeSearchText(item.title)}_${item.type}`;
+      if (!key || key.startsWith("_")) return;
+      map.set(key, [...(map.get(key) || []), item.id]);
+    });
+    const dupSet = new Set<string>();
+    map.forEach((ids) => {
+      if (ids.length > 1) ids.forEach((id) => dupSet.add(id));
+    });
+    return dupSet;
+  }, [content]);
+
+  const healthIssueIds = React.useMemo(() => {
+    const set = new Set<string>();
+    content.forEach((item) => {
+      const missingPoster = item.type !== "music" && !item.posterUrl?.trim();
+      const missingMedia =
+        item.type === "series"
+          ? !item.episodes || item.episodes.length === 0
+          : !item.servers || item.servers.filter((s) => s.url?.trim()).length === 0;
+      if (missingPoster || missingMedia) set.add(item.id);
+    });
+    return set;
+  }, [content]);
+
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkFeature = async (featuredValue: boolean) => {
+    if (selectedIds.length === 0) return;
+    setIsBulkRunning(true);
+    try {
+      await Promise.all(
+        selectedIds.map((id) => updateDoc(doc(db, "content", id), { isFeatured: featuredValue }))
+      );
+      showToast(
+        `${selectedIds.length} títulos ${featuredValue ? "destacados en Hero" : "quitados del Hero"}.`,
+        "success"
+      );
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(getFirestoreErrorMessage(err), "error");
+    } finally {
+      setIsBulkRunning(false);
+    }
+  };
+
+  const handleBulkCategory = async () => {
+    if (selectedIds.length === 0 || !bulkCategory) return;
+    setIsBulkRunning(true);
+    try {
+      await Promise.all(
+        selectedIds.map((id) => updateDoc(doc(db, "content", id), { category: bulkCategory }))
+      );
+      showToast(`${selectedIds.length} títulos movidos a ${bulkCategory}.`, "success");
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(getFirestoreErrorMessage(err), "error");
+    } finally {
+      setIsBulkRunning(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    setIsBulkRunning(true);
+    try {
+      await Promise.all(selectedIds.map((id) => deleteDoc(doc(db, "content", id))));
+      showToast(`${selectedIds.length} títulos eliminados del catálogo.`, "success");
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(getFirestoreErrorMessage(err), "error");
+    } finally {
+      setIsBulkRunning(false);
+    }
+  };
+
+  const handlePublishBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!annTitle.trim() || !annBody.trim()) return;
+    setIsSendingAnn(true);
+    try {
+      await publishAnnouncement({
+        title: annTitle.trim(),
+        body: annBody.trim(),
+        kind: annKind,
+      });
+      setAnnTitle("");
+      setAnnBody("");
+      showToast("Aviso enviado a todos los usuarios (Web y APK).", "success");
+    } catch (err) {
+      showToast(getFirestoreErrorMessage(err), "error");
+    } finally {
+      setIsSendingAnn(false);
+    }
+  };
+
+  const handleDeleteBroadcast = async (id: string) => {
+    try {
+      await deleteAnnouncement(id);
+      showToast("Aviso eliminado.", "success");
+    } catch (err) {
+      showToast(getFirestoreErrorMessage(err), "error");
+    }
+  };
+
+  const filteredAdminItems = content.filter((item) => {
+    if (catalogFilter === "duplicates" && !duplicateIds.has(item.id)) return false;
+    if (catalogFilter === "health" && !healthIssueIds.has(item.id)) return false;
+    const q = adminSearchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      item.title?.toLowerCase().includes(q) ||
+      item.category?.toLowerCase().includes(q) ||
+      item.artist?.toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8 pb-32">
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 pb-32">
       {toastMessage && (
         <div
           className={cn(
@@ -701,7 +869,7 @@ export default function AdminPanel() {
 
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-400">
+              <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/18 flex items-center justify-center text-white">
                 <Settings className="w-4 h-4" />
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
@@ -709,7 +877,7 @@ export default function AdminPanel() {
               </h1>
             </div>
             <p className="text-zinc-400 text-xs">
-              Publicación y mantenimiento de películas, series y música MP3 en StreamFlow · AuraCine.
+              Publicación, avisos APK, salud del catálogo y música MP3 en StreamFlow · AuraCine.
             </p>
           </div>
         </div>
@@ -726,14 +894,14 @@ export default function AdminPanel() {
           {activeAdminTab === "catalog" && (
             <button
               onClick={resetForm}
-              className="bg-white/5 hover:bg-white/10 text-white border border-white/10 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+              className="bg-white/6 hover:bg-white/12 text-white border border-white/12 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
             >
               Limpiar Formulario
             </button>
           )}
           <button
             onClick={() => navigate("/")}
-            className="bg-purple-600/15 hover:bg-purple-600/25 text-purple-300 border border-purple-500/25 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="bg-white/12 hover:bg-white hover:text-black text-white border border-white/20 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
           >
             Ver Catálogo
           </button>
@@ -825,16 +993,16 @@ export default function AdminPanel() {
         </div>
       )}
 
-      {/* Navigation Tabs: Dashboard vs Catalog */}
+      {/* Navigation Tabs: Dashboard vs Catalog vs Broadcasts */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-2">
-        <div className="flex items-center gap-2 p-1 bg-[#0a0a0c] border border-white/10 rounded-2xl">
+        <div className="flex items-center gap-1.5 p-1 bg-[#0a0a0c] border border-white/10 rounded-2xl overflow-x-auto">
           <button
             onClick={() => setActiveAdminTab("dashboard")}
             className={cn(
-              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer",
+              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
               activeAdminTab === "dashboard"
                 ? "bg-white text-black"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
+                : "text-zinc-400 hover:text-white hover:bg-white/6"
             )}
           >
             <BarChart3 className="w-4 h-4" />
@@ -844,17 +1012,35 @@ export default function AdminPanel() {
           <button
             onClick={() => setActiveAdminTab("catalog")}
             className={cn(
-              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer",
+              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
               activeAdminTab === "catalog"
                 ? "bg-white text-black"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
+                : "text-zinc-400 hover:text-white hover:bg-white/6"
             )}
           >
             <Film className="w-4 h-4" />
-            <span>Publicar & Catálogo</span>
+            <span>Catálogo</span>
             <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-black/15 tabular-nums">
               {content.length}
             </span>
+          </button>
+
+          <button
+            onClick={() => setActiveAdminTab("announcements")}
+            className={cn(
+              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
+              activeAdminTab === "announcements"
+                ? "bg-white text-black"
+                : "text-zinc-400 hover:text-white hover:bg-white/6"
+            )}
+          >
+            <Megaphone className="w-4 h-4" />
+            <span>Avisos APK</span>
+            {announcements.length > 0 && (
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-black/15 tabular-nums">
+                {announcements.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -878,6 +1064,138 @@ export default function AdminPanel() {
           onSelectItem={(item) => handleEdit(item)}
           onNavigateToCatalog={() => setActiveAdminTab("catalog")}
         />
+      ) : activeAdminTab === "announcements" ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handlePublishBroadcast}
+            className="lg:col-span-5 bg-[#0a0a0c] border border-white/12 rounded-3xl p-6 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-center gap-2.5 border-b border-white/10 pb-3.5">
+              <Megaphone className="w-5 h-5 text-white" />
+              <div>
+                <h2 className="text-base font-black text-white">Enviar Aviso Global</h2>
+                <p className="text-[11px] text-zinc-400">
+                  Se mostrará en notificaciones Web y APK para todos los usuarios.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Tipo de Aviso
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: "announcement", label: "Aviso" },
+                    { id: "release", label: "Estreno" },
+                    { id: "music", label: "Música" },
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setAnnKind(k.id)}
+                    className={cn(
+                      "py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors",
+                      annKind === k.id
+                        ? "bg-white text-black border-white"
+                        : "bg-black text-zinc-400 border-white/12 hover:text-white"
+                    )}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Título *
+              </label>
+              <input
+                type="text"
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                maxLength={160}
+                required
+                placeholder="Ej. Nueva actualización disponible"
+                className="w-full bg-black border border-white/15 focus:border-white/50 text-white rounded-xl p-3 text-sm outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Mensaje *
+              </label>
+              <textarea
+                value={annBody}
+                onChange={(e) => setAnnBody(e.target.value)}
+                maxLength={500}
+                rows={4}
+                required
+                placeholder="Escribe el anuncio que verán los usuarios..."
+                className="w-full bg-black border border-white/15 focus:border-white/50 text-white rounded-xl p-3 text-sm outline-none resize-y"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSendingAnn || !annTitle.trim() || !annBody.trim()}
+              className="w-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-black font-black py-3.5 rounded-2xl text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isSendingAnn ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>{isSendingAnn ? "Enviando..." : "Publicar Aviso Ahora"}</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-[#0a0a0c] border border-white/12 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+              <h2 className="text-base font-black text-white">Historial de Avisos</h2>
+              <span className="text-xs font-mono text-zinc-400">{announcements.length}</span>
+            </div>
+
+            {announcements.length === 0 ? (
+              <div className="py-14 text-center text-zinc-500 text-xs border border-dashed border-white/12 rounded-2xl">
+                Aún no hay avisos enviados. Al publicar un título nuevo, se crea un aviso automáticamente.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto custom-scrollbar pr-1">
+                {announcements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="p-4 rounded-2xl bg-black border border-white/10 flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-white/10 text-[10px] font-bold uppercase text-zinc-200">
+                          {a.kind === "music" ? "Música" : a.kind === "release" ? "Estreno" : "Aviso"}
+                        </span>
+                        <h3 className="text-sm font-bold text-white truncate">{a.title}</h3>
+                      </div>
+                      <p className="text-xs text-zinc-400 leading-relaxed">{a.body}</p>
+                      <p className="text-[10px] text-zinc-600 font-mono">
+                        Por {a.createdBy || "admin"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteBroadcast(a.id)}
+                      className="p-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-950/30 cursor-pointer shrink-0"
+                      title="Eliminar aviso"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Publish / Edit Form */}
@@ -885,9 +1203,9 @@ export default function AdminPanel() {
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
               <h2 className="text-lg font-black text-white flex items-center gap-2">
                 {isEditingId ? (
-                  <Edit3 className="w-4 h-4 text-purple-400" />
+                  <Edit3 className="w-4 h-4 text-white" />
                 ) : (
-                  <Plus className="w-4 h-4 text-purple-400" />
+                  <Plus className="w-4 h-4 text-white" />
                 )}
                 {isEditingId ? "Editar Contenido" : "Publicar Contenido"}
               </h2>
@@ -911,8 +1229,8 @@ export default function AdminPanel() {
                     className={cn(
                       "py-3 px-3 rounded-2xl border-2 transition-all flex items-center justify-center gap-2 font-bold text-xs sm:text-sm cursor-pointer",
                       type === "movie"
-                        ? "bg-purple-600/15 border-purple-500 text-purple-300"
-                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                        ? "bg-white border-white text-black"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-600"
                     )}
                   >
                     <Film className="w-4 h-4" /> Película
@@ -924,8 +1242,8 @@ export default function AdminPanel() {
                     className={cn(
                       "py-3 px-3 rounded-2xl border-2 transition-all flex items-center justify-center gap-2 font-bold text-xs sm:text-sm cursor-pointer",
                       type === "series"
-                        ? "bg-purple-600/15 border-purple-500 text-purple-300"
-                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                        ? "bg-white border-white text-black"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-600"
                     )}
                   >
                     <Tv className="w-4 h-4" /> Serie / Anime
@@ -942,8 +1260,8 @@ export default function AdminPanel() {
                     className={cn(
                       "py-3 px-3 rounded-2xl border-2 transition-all flex items-center justify-center gap-2 font-bold text-xs sm:text-sm cursor-pointer",
                       type === "music"
-                        ? "bg-purple-600/15 border-purple-500 text-purple-300"
-                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                        ? "bg-white border-white text-black"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-600"
                     )}
                   >
                     <Music className="w-4 h-4" /> Música MP3
@@ -961,12 +1279,12 @@ export default function AdminPanel() {
                     type="button"
                     onClick={handleGenerateWithAI}
                     disabled={isGeneratingAI || !title.trim()}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 disabled:opacity-40 text-white px-3 py-1 rounded-lg transition-all shadow-md cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider bg-white hover:bg-zinc-200 disabled:opacity-40 text-black px-3 py-1 rounded-lg transition-all shadow-md cursor-pointer"
                   >
                     <Sparkles
                       className={cn("w-3.5 h-3.5", isGeneratingAI && "animate-spin")}
                     />
-                    {isGeneratingAI ? "Generando..." : "Autocompletar con Gemini IA"}
+                    {isGeneratingAI ? "Generando..." : "Autocompletar con IA"}
                   </button>
                 </div>
 
@@ -980,7 +1298,7 @@ export default function AdminPanel() {
                     }
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 text-white rounded-xl p-3 text-sm outline-none transition-colors"
+                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-white/50 text-white rounded-xl p-3 text-sm outline-none transition-colors"
                     required
                   />
 
@@ -995,7 +1313,7 @@ export default function AdminPanel() {
                           setCategory(e.target.value);
                         }
                       }}
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 text-white rounded-xl p-3 text-sm outline-none transition-colors cursor-pointer"
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-white/50 text-white rounded-xl p-3 text-sm outline-none transition-colors cursor-pointer"
                     >
                       {PRESET_CATEGORIES.map((cat) => (
                         <option key={cat.id} value={cat.id}>
@@ -1011,7 +1329,7 @@ export default function AdminPanel() {
                         placeholder="Nombre de la categoría..."
                         value={customCategoryInput}
                         onChange={(e) => setCustomCategoryInput(e.target.value)}
-                        className="w-full bg-zinc-900 border border-purple-500/50 text-white rounded-xl p-2.5 text-xs outline-none focus:border-purple-500"
+                        className="w-full bg-zinc-900 border border-white/25 text-white rounded-xl p-2.5 text-xs outline-none focus:border-white/60"
                         required
                       />
                     )}
@@ -1024,7 +1342,7 @@ export default function AdminPanel() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-black border border-white/10 p-4 rounded-2xl">
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                      <Music className="w-3.5 h-3.5 text-purple-400" />
+                      <Music className="w-3.5 h-3.5 text-white" />
                       Artista o Banda
                     </label>
                     <input
@@ -1032,7 +1350,7 @@ export default function AdminPanel() {
                       placeholder="Ej: The Weeknd, Daft Punk..."
                       value={artist}
                       onChange={(e) => setArtist(e.target.value)}
-                      className="w-full bg-[#111114] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-purple-400"
+                      className="w-full bg-[#111114] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/45"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -1044,7 +1362,7 @@ export default function AdminPanel() {
                       placeholder="Ej: After Hours, Discovery..."
                       value={album}
                       onChange={(e) => setAlbum(e.target.value)}
-                      className="w-full bg-[#111114] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-purple-400"
+                      className="w-full bg-[#111114] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/45"
                     />
                   </div>
                 </div>
@@ -1061,7 +1379,7 @@ export default function AdminPanel() {
                     placeholder="2026"
                     value={year}
                     onChange={(e) => setYear(e.target.value)}
-                    className="w-full bg-black border border-white/12 focus:border-purple-400 text-white rounded-xl p-3 text-xs outline-none"
+                    className="w-full bg-black border border-white/12 focus:border-white/45 text-white rounded-xl p-3 text-xs outline-none"
                   />
                 </div>
                 <div className="sm:col-span-6 space-y-1.5">
@@ -1073,7 +1391,7 @@ export default function AdminPanel() {
                     placeholder="Acción, Suspenso, Sci-Fi"
                     value={tagsInput}
                     onChange={(e) => setTagsInput(e.target.value)}
-                    className="w-full bg-black border border-white/12 focus:border-purple-400 text-white rounded-xl p-3 text-xs outline-none"
+                    className="w-full bg-black border border-white/12 focus:border-white/45 text-white rounded-xl p-3 text-xs outline-none"
                   />
                 </div>
                 <div className="sm:col-span-3 flex items-end">
@@ -1083,12 +1401,12 @@ export default function AdminPanel() {
                     className={cn(
                       "w-full h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors",
                       isFeatured
-                        ? "bg-purple-600/25 border-purple-400 text-white"
+                        ? "bg-white border-white text-black"
                         : "bg-black border-white/12 text-zinc-400 hover:text-white"
                     )}
                     title="Fijar como portada principal del Hero"
                   >
-                    <Star className={cn("w-3.5 h-3.5", isFeatured && "fill-current text-purple-300")} />
+                    <Star className={cn("w-3.5 h-3.5", isFeatured && "fill-current")} />
                     <span>Hero</span>
                   </button>
                 </div>
@@ -1104,7 +1422,7 @@ export default function AdminPanel() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   rows={3}
-                  className="w-full bg-black border border-white/12 focus:border-purple-400 text-white rounded-xl p-3 text-sm outline-none transition-colors resize-y leading-relaxed"
+                  className="w-full bg-black border border-white/12 focus:border-white/45 text-white rounded-xl p-3 text-sm outline-none transition-colors resize-y leading-relaxed"
                 />
               </div>
 
@@ -1112,7 +1430,7 @@ export default function AdminPanel() {
               <div className="space-y-3 bg-black p-4 rounded-2xl border border-white/10">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                    <ImageIcon className="w-4 h-4 text-purple-400" />
+                    <ImageIcon className="w-4 h-4 text-white" />
                     {type === "music"
                       ? "Portada del Álbum (Opcional)"
                       : "Imagen de Portada *"}
@@ -1154,7 +1472,7 @@ export default function AdminPanel() {
                   type="text"
                   value={posterUrl}
                   onChange={(e) => setPosterUrl(e.target.value)}
-                  className="w-full bg-[#0d0d10] border border-white/10 focus:border-purple-400 text-white rounded-xl p-3 text-sm outline-none transition-colors"
+                  className="w-full bg-[#0d0d10] border border-white/10 focus:border-white/45 text-white rounded-xl p-3 text-sm outline-none transition-colors"
                   required={type !== "music"}
                   placeholder={
                     type === "music"
@@ -1167,7 +1485,7 @@ export default function AdminPanel() {
                   type="text"
                   value={backdropUrl}
                   onChange={(e) => setBackdropUrl(e.target.value)}
-                  className="w-full bg-[#0d0d10] border border-white/10 focus:border-purple-400 text-white rounded-xl p-2.5 text-xs outline-none transition-colors"
+                  className="w-full bg-[#0d0d10] border border-white/10 focus:border-white/45 text-white rounded-xl p-2.5 text-xs outline-none transition-colors"
                   placeholder="Opcional: enlace de fondo panorámico (16:9) para el Hero"
                 />
 
@@ -1206,11 +1524,11 @@ export default function AdminPanel() {
               </div>
 
               {/* Country Availability */}
-              <div className="space-y-3 bg-zinc-950/60 p-4 rounded-2xl border border-purple-500/10">
+              <div className="space-y-3 bg-zinc-950/60 p-4 rounded-2xl border border-white/10">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <label className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                      <Globe className="w-4 h-4 text-purple-400" />
+                      <Globe className="w-4 h-4 text-white" />
                       Países Disponibles
                     </label>
                   </div>
@@ -1221,7 +1539,7 @@ export default function AdminPanel() {
                       className={cn(
                         "px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border",
                         availableCountries.length === ALL_COUNTRY_CODES.length
-                          ? "bg-purple-600 text-white border-purple-500"
+                          ? "bg-white text-black border-white"
                           : "bg-zinc-900 text-zinc-400 border-white/10 hover:text-white"
                       )}
                     >
@@ -1233,7 +1551,7 @@ export default function AdminPanel() {
                       className={cn(
                         "px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border",
                         availableCountries.length < ALL_COUNTRY_CODES.length
-                          ? "bg-purple-600 text-white border-purple-500"
+                          ? "bg-white text-black border-white"
                           : "bg-zinc-900 text-zinc-400 border-white/10 hover:text-white"
                       )}
                     >
@@ -1266,13 +1584,13 @@ export default function AdminPanel() {
                         className={cn(
                           "px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border cursor-pointer",
                           isSelected
-                            ? "bg-purple-600/20 border-purple-500/60 text-white"
+                            ? "bg-white/14 border-white/40 text-white"
                             : "bg-zinc-900 border-white/5 text-zinc-500 hover:text-zinc-300"
                         )}
                       >
                         <span>{country.flag}</span>
                         <span>{country.name}</span>
-                        {isSelected && <Check className="w-3 h-3 text-purple-400" />}
+                        {isSelected && <Check className="w-3 h-3 text-white" />}
                       </button>
                     );
                   })}
@@ -1281,7 +1599,7 @@ export default function AdminPanel() {
 
               {/* Servers for Movie & Music */}
               {(type === "movie" || type === "music") && (
-                <div className="space-y-4 bg-zinc-950/60 p-4 sm:p-5 rounded-2xl border border-white/5">
+                <div className="space-y-4 bg-zinc-950/60 p-4 sm:p-5 rounded-2xl border border-white/8">
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="text-sm font-bold text-white">
@@ -1296,7 +1614,7 @@ export default function AdminPanel() {
                     <button
                       type="button"
                       onClick={handleAddServer}
-                      className="text-xs font-bold text-purple-400 hover:text-purple-300 bg-purple-600/10 hover:bg-purple-600/20 border border-purple-500/20 px-3 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer"
+                      className="text-xs font-bold text-white hover:bg-white/18 bg-white/10 border border-white/20 px-3 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" /> Añadir
                     </button>
@@ -1314,7 +1632,7 @@ export default function AdminPanel() {
                           onChange={(e) =>
                             handleServerChange(idx, "name", e.target.value)
                           }
-                          className="w-full sm:w-1/3 bg-zinc-950 border border-zinc-800 text-white rounded-lg p-2 text-xs outline-none focus:border-purple-500"
+                          className="w-full sm:w-1/3 bg-zinc-950 border border-zinc-800 text-white rounded-lg p-2 text-xs outline-none focus:border-white/50"
                         />
                         <input
                           placeholder={
@@ -1326,7 +1644,7 @@ export default function AdminPanel() {
                           onChange={(e) =>
                             handleServerChange(idx, "url", e.target.value)
                           }
-                          className="w-full sm:flex-1 bg-zinc-950 border border-zinc-800 text-white rounded-lg p-2 text-xs outline-none focus:border-purple-500"
+                          className="w-full sm:flex-1 bg-zinc-950 border border-zinc-800 text-white rounded-lg p-2 text-xs outline-none focus:border-white/50"
                         />
                         {servers.length > 1 && (
                           <button
@@ -1345,18 +1663,18 @@ export default function AdminPanel() {
 
               {/* Episodes for Series */}
               {type === "series" && (
-                <div className="space-y-4 bg-zinc-950/60 p-4 sm:p-5 rounded-2xl border border-white/5">
+                <div className="space-y-4 bg-zinc-950/60 p-4 sm:p-5 rounded-2xl border border-white/8">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-purple-400" />
+                        <Layers className="w-4 h-4 text-white" />
                         Capítulos y Servidores
                       </h3>
                     </div>
                     <button
                       type="button"
                       onClick={handleAddEpisode}
-                      className="text-xs font-bold text-purple-400 hover:text-purple-300 bg-purple-600/10 hover:bg-purple-600/20 border border-purple-500/20 px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                      className="text-xs font-bold text-white bg-white/10 hover:bg-white/18 border border-white/20 px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" /> Añadir Capítulo
                     </button>
@@ -1374,7 +1692,7 @@ export default function AdminPanel() {
                           className="bg-zinc-900/80 p-3.5 rounded-2xl border border-zinc-800 space-y-3"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-purple-300">
+                            <span className="text-xs font-bold text-zinc-200">
                               Capítulo #{ep.number}
                             </span>
                             <button
@@ -1392,7 +1710,7 @@ export default function AdminPanel() {
                             onChange={(e) =>
                               handleEpisodeTitleChange(epIdx, e.target.value)
                             }
-                            className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2.5 text-xs outline-none focus:border-purple-500"
+                            className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2.5 text-xs outline-none focus:border-white/50"
                           />
 
                           <div className="space-y-2 pt-1 border-t border-white/5">
@@ -1403,7 +1721,7 @@ export default function AdminPanel() {
                               <button
                                 type="button"
                                 onClick={() => handleAddEpisodeServer(epIdx)}
-                                className="text-[11px] font-bold text-purple-400 hover:text-purple-300 cursor-pointer"
+                                className="text-[11px] font-bold text-zinc-200 hover:text-white cursor-pointer"
                               >
                                 + Servidor
                               </button>
@@ -1486,17 +1804,125 @@ export default function AdminPanel() {
             </form>
           </div>
 
-          {/* Existing Catalog List */}
-          <div className="lg:col-span-5 bg-[#0a0a0c] border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+          {/* Existing Catalog List + Health + Duplicates + Bulk Actions */}
+          <div className="lg:col-span-5 bg-[#0a0a0c] border border-white/10 rounded-3xl p-5 sm:p-7 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <div className="flex items-center gap-2">
-                <List className="w-5 h-5 text-purple-400" />
+                <List className="w-5 h-5 text-white" />
                 <h2 className="text-lg font-black text-white">Catálogo Actual</h2>
               </div>
-              <span className="text-xs text-purple-300 font-mono font-bold tabular-nums">
-                {content.length} títulos
+              <span className="text-xs text-zinc-300 font-mono font-bold tabular-nums">
+                {filteredAdminItems.length}/{content.length}
               </span>
             </div>
+
+            {/* Health & Duplicate Filter Chips */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCatalogFilter("all")}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border",
+                  catalogFilter === "all"
+                    ? "bg-white text-black border-white"
+                    : "bg-black text-zinc-400 border-white/12 hover:text-white"
+                )}
+              >
+                Todos ({content.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatalogFilter("duplicates")}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border inline-flex items-center gap-1",
+                  catalogFilter === "duplicates"
+                    ? "bg-amber-400 text-black border-amber-400"
+                    : duplicateIds.size > 0
+                    ? "bg-amber-950/30 text-amber-200 border-amber-500/35"
+                    : "bg-black text-zinc-500 border-white/10"
+                )}
+              >
+                <AlertTriangle className="w-3 h-3" />
+                Duplicados ({duplicateIds.size})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatalogFilter("health")}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border inline-flex items-center gap-1",
+                  catalogFilter === "health"
+                    ? "bg-rose-400 text-black border-rose-400"
+                    : healthIssueIds.size > 0
+                    ? "bg-rose-950/30 text-rose-200 border-rose-500/35"
+                    : "bg-black text-zinc-500 border-white/10"
+                )}
+              >
+                Revisar ({healthIssueIds.size})
+              </button>
+            </div>
+
+            {/* Bulk Action Toolbar */}
+            {selectedIds.length > 0 && (
+              <div className="p-3 rounded-2xl bg-white/8 border border-white/20 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-white">
+                    {selectedIds.length} seleccionados
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBulkRunning}
+                    onClick={() => void handleBulkFeature(true)}
+                    className="px-2.5 py-1 rounded-lg bg-white text-black text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    + Hero
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBulkRunning}
+                    onClick={() => void handleBulkFeature(false)}
+                    className="px-2.5 py-1 rounded-lg bg-black border border-white/20 text-zinc-200 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    - Hero
+                  </button>
+                  <select
+                    value={bulkCategory}
+                    onChange={(e) => setBulkCategory(e.target.value)}
+                    className="bg-black border border-white/20 text-white rounded-lg px-2 py-1 text-[11px] outline-none"
+                  >
+                    {PRESET_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isBulkRunning}
+                    onClick={() => void handleBulkCategory()}
+                    className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Mover
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBulkRunning}
+                    onClick={() => void handleBulkDelete()}
+                    className="px-2.5 py-1 rounded-lg bg-red-600/30 hover:bg-red-600 text-red-200 hover:text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Borrar
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
@@ -1505,7 +1931,7 @@ export default function AdminPanel() {
                 placeholder="Buscar título, artista o categoría..."
                 value={adminSearchQuery}
                 onChange={(e) => setAdminSearchQuery(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 focus:border-purple-500 rounded-xl py-2 pl-9 pr-8 text-xs text-white placeholder:text-zinc-500 outline-none"
+                className="w-full bg-zinc-950 border border-zinc-800 focus:border-white/50 rounded-xl py-2 pl-9 pr-8 text-xs text-white placeholder:text-zinc-500 outline-none"
               />
               {adminSearchQuery && (
                 <button
@@ -1520,90 +1946,104 @@ export default function AdminPanel() {
             <div className="space-y-3 max-h-[calc(100vh-340px)] overflow-y-auto pr-2 custom-scrollbar">
               {isLoading ? (
                 <div className="flex flex-col items-center justify-center py-16 text-zinc-500 space-y-2">
-                  <RefreshCw className="w-8 h-8 animate-spin text-purple-400" />
+                  <RefreshCw className="w-8 h-8 animate-spin text-white" />
                   <p className="text-xs font-bold uppercase tracking-wider">
                     Cargando catálogo...
                   </p>
                 </div>
-              ) : content.length === 0 ? (
+              ) : filteredAdminItems.length === 0 ? (
                 <div className="text-center py-16 space-y-3 text-zinc-500 border border-dashed border-zinc-800 rounded-2xl p-6">
                   <Film className="w-10 h-10 mx-auto text-zinc-600" />
                   <p className="text-sm font-bold text-zinc-400">
-                    No hay títulos publicados
+                    No hay títulos en este filtro
                   </p>
                 </div>
               ) : (
-                content
-                  .filter((item) => {
-                    const q = adminSearchQuery.toLowerCase().trim();
-                    if (!q) return true;
-                    return (
-                      item.title?.toLowerCase().includes(q) ||
-                      item.category?.toLowerCase().includes(q) ||
-                      item.artist?.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((item) => {
-                    const fallback =
-                      item.type === "music" ? musicVinylCover : cinemaDefaultPoster;
-                    return (
-                      <div
-                        key={item.id}
-                        className={cn(
-                          "p-3 rounded-2xl border transition-all flex gap-3.5 items-center bg-zinc-950/70",
-                          isEditingId === item.id
-                            ? "border-purple-500 bg-purple-950/20"
-                            : "border-white/5 hover:border-purple-500/30"
-                        )}
+                filteredAdminItems.map((item) => {
+                  const fallback =
+                    item.type === "music" ? musicVinylCover : cinemaDefaultPoster;
+                  const isSelected = selectedIds.includes(item.id);
+                  const isDup = duplicateIds.has(item.id);
+                  const hasIssue = healthIssueIds.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className={cn(
+                        "p-3 rounded-2xl border transition-all flex gap-2.5 items-center bg-zinc-950/70",
+                        isEditingId === item.id || isSelected
+                          ? "border-white/50 bg-white/8"
+                          : "border-white/8 hover:border-white/25"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectId(item.id)}
+                        className="text-zinc-400 hover:text-white shrink-0 cursor-pointer"
+                        aria-label={`Seleccionar ${item.title}`}
                       >
-                        <div className="w-14 h-20 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-purple-500/20 relative">
-                          <img
-                            src={parseImageUrl(item.posterUrl) || fallback}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).src = fallback;
-                            }}
-                          />
-                        </div>
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-white" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
 
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <h3 className="text-white font-bold text-sm leading-snug truncate">
-                            {item.title}
-                          </h3>
-                          <p className="text-zinc-400 text-xs truncate">
-                            {item.type === "music"
-                              ? item.artist || "Música"
-                              : item.type === "series"
-                              ? `${item.episodes?.length || 0} caps`
-                              : `${item.servers?.length || 0} servs`}{" "}
-                            · {item.category}
+                      <div className="w-12 h-18 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/15 relative">
+                        <img
+                          src={parseImageUrl(item.posterUrl) || fallback}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = fallback;
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <h3 className="text-white font-bold text-sm leading-snug truncate">
+                          {item.title}
+                        </h3>
+                        <p className="text-zinc-400 text-xs truncate">
+                          {item.type === "music"
+                            ? item.artist || "Música"
+                            : item.type === "series"
+                            ? `${item.episodes?.length || 0} caps`
+                            : `${item.servers?.length || 0} servs`}{" "}
+                          · {item.category}
+                          {item.isFeatured ? " · Hero" : ""}
+                        </p>
+                        {(isDup || hasIssue) && (
+                          <p className="text-[10px] font-bold text-amber-300">
+                            {isDup ? "Posible duplicado" : ""}
+                            {isDup && hasIssue ? " · " : ""}
+                            {hasIssue ? "Falta portada o enlace" : ""}
                           </p>
+                        )}
 
-                          <div className="flex items-center gap-2 pt-1.5">
-                            <button
-                              onClick={() => handleEdit(item)}
-                              className="bg-purple-600/15 hover:bg-purple-600 text-purple-300 hover:text-white border border-purple-500/30 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>Editar</span>
-                            </button>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            onClick={() => handleEdit(item)}
+                            className="bg-white/10 hover:bg-white text-zinc-200 hover:text-black border border-white/20 px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Editar</span>
+                          </button>
 
-                            <button
-                              onClick={() =>
-                                setDeletingItem({ id: item.id, title: item.title })
-                              }
-                              className="bg-red-600/15 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Borrar</span>
-                            </button>
-                          </div>
+                          <button
+                            onClick={() =>
+                              setDeletingItem({ id: item.id, title: item.title })
+                            }
+                            className="bg-red-600/15 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Borrar</span>
+                          </button>
                         </div>
                       </div>
-                    );
-                  })
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
@@ -1641,7 +2081,7 @@ export default function AdminPanel() {
             <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
               {coverSearching ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-400 text-xs">
-                  <RefreshCw className="w-7 h-7 text-purple-400 animate-spin" />
+                  <RefreshCw className="w-7 h-7 text-white animate-spin" />
                   <span>Buscando portadas en TVMaze, iTunes, Jikan y Deezer...</span>
                 </div>
               ) : coverSearchError && coverResults.length === 0 ? (
@@ -1660,7 +2100,7 @@ export default function AdminPanel() {
                         setCoverModalOpen(false);
                         showToast(`Portada seleccionada (${res.source})`, "success");
                       }}
-                      className="group text-left rounded-2xl overflow-hidden bg-black border border-white/10 hover:border-purple-400 transition-all cursor-pointer flex flex-col"
+                      className="group text-left rounded-2xl overflow-hidden bg-black border border-white/10 hover:border-white/50 transition-all cursor-pointer flex flex-col"
                     >
                       <div className="relative aspect-[2/3] w-full bg-zinc-950 overflow-hidden">
                         <img

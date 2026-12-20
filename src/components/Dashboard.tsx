@@ -34,18 +34,18 @@ interface DashboardProps {
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  Movies: "#a855f7",
-  Series: "#e4e4e7",
-  Música: "#c084fc",
-  Anime: "#7e22ce",
-  Doramas: "#a1a1aa",
-  Documentales: "#71717a",
-  Animación: "#d4d4d8",
-  "Videos Random": "#52525b",
+  Movies: "#ffffff",
+  Series: "#d4d4d8",
+  Música: "#a1a1aa",
+  Anime: "#71717a",
+  Doramas: "#e4e4e7",
+  Documentales: "#52525b",
+  Animación: "#bcbcc2",
+  "Videos Random": "#3f3f46",
   Adulto: "#e11d48",
 };
 
-const DEFAULT_COLOR = "#9333ea";
+const DEFAULT_COLOR = "#d4d4d8";
 
 function CustomTooltip({ active, payload, label }: any) {
   if (active && payload && payload.length) {
@@ -209,7 +209,7 @@ export default function Dashboard({
         <div className="bg-[#0a0a0c] border border-white/10 rounded-2xl p-5 space-y-2">
           <div className="flex items-center justify-between text-zinc-400">
             <span className="text-xs font-semibold">Catálogo total</span>
-            <div className="w-8 h-8 rounded-xl bg-white/6 text-purple-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-white/8 text-white flex items-center justify-center">
               <FolderOpen className="w-4 h-4" />
             </div>
           </div>
@@ -252,7 +252,7 @@ export default function Dashboard({
         <div className="bg-[#0a0a0c] border border-white/10 rounded-2xl p-5 space-y-2">
           <div className="flex items-center justify-between text-zinc-400">
             <span className="text-xs font-semibold">Música MP3</span>
-            <div className="w-8 h-8 rounded-xl bg-white/6 text-purple-300 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-white/8 text-zinc-200 flex items-center justify-center">
               <Music className="w-4 h-4" />
             </div>
           </div>
@@ -269,7 +269,7 @@ export default function Dashboard({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/8 pb-4">
             <div className="space-y-1">
               <h2 className="text-lg font-black text-white flex items-center gap-2.5">
-                <TrendingUp className="w-5 h-5 text-purple-400" />
+                <TrendingUp className="w-5 h-5 text-white" />
                 Crecimiento del Catálogo
               </h2>
               <p className="text-xs text-zinc-500">
@@ -290,12 +290,12 @@ export default function Dashboard({
               >
                 <defs>
                   <linearGradient id="growthTotalGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#a855f7" stopOpacity={0.38} />
-                    <stop offset="95%" stopColor="#a855f7" stopOpacity={0.0} />
+                    <stop offset="5%" stopColor="#ffffff" stopOpacity={0.34} />
+                    <stop offset="95%" stopColor="#ffffff" stopOpacity={0.0} />
                   </linearGradient>
                   <linearGradient id="growthMusicGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#e4e4e7" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#e4e4e7" stopOpacity={0.0} />
+                    <stop offset="5%" stopColor="#a1a1aa" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#a1a1aa" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1f1f23" vertical={false} />
@@ -312,16 +312,16 @@ export default function Dashboard({
                 <Area
                   type="monotone"
                   dataKey="Catálogo Total"
-                  stroke="#a855f7"
+                  stroke="#ffffff"
                   strokeWidth={2.5}
                   fillOpacity={1}
                   fill="url(#growthTotalGrad)"
-                  activeDot={{ r: 6, fill: "#a855f7", stroke: "#ffffff", strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: "#ffffff", stroke: "#000000", strokeWidth: 2 }}
                 />
                 <Area
                   type="monotone"
                   dataKey="Música"
-                  stroke="#e4e4e7"
+                  stroke="#a1a1aa"
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#growthMusicGrad)"
@@ -334,7 +334,7 @@ export default function Dashboard({
         <div className="lg:col-span-4 bg-[#0a0a0c] border border-white/10 rounded-3xl p-5 sm:p-7 space-y-5 flex flex-col justify-between">
           <div className="space-y-1 border-b border-white/8 pb-4">
             <h3 className="text-base font-black text-white flex items-center gap-2">
-              <Layers className="w-4 h-4 text-purple-400" />
+              <Layers className="w-4 h-4 text-zinc-200" />
               Por Categoría
             </h3>
             <p className="text-xs text-zinc-500">
@@ -397,7 +397,7 @@ export default function Dashboard({
         <div className="flex items-center justify-between border-b border-white/8 pb-4">
           <div className="space-y-1">
             <h2 className="text-lg font-black text-white flex items-center gap-2">
-              <Globe className="w-4 h-4 text-purple-400" />
+              <Globe className="w-4 h-4 text-zinc-200" />
               Publicaciones Recientes
             </h2>
             <p className="text-xs text-zinc-500">
@@ -408,7 +408,7 @@ export default function Dashboard({
             <button
               type="button"
               onClick={onNavigateToCatalog}
-              className="text-xs font-bold text-purple-300 hover:text-white flex items-center gap-1 cursor-pointer"
+              className="text-xs font-bold text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
             >
               <span>Gestionar</span>
               <ChevronRight className="w-3.5 h-3.5" />
@@ -429,7 +429,7 @@ export default function Dashboard({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectItem?.(item)}
-                  className="p-3 rounded-2xl bg-black border border-white/8 hover:border-purple-400/50 transition-all flex items-center gap-3 text-left cursor-pointer group"
+                  className="p-3 rounded-2xl bg-black border border-white/10 hover:border-white/40 transition-all flex items-center gap-3 text-left cursor-pointer group"
                 >
                   <div className="w-11 h-14 rounded-lg overflow-hidden bg-zinc-950 shrink-0 border border-white/10">
                     <img
@@ -443,7 +443,7 @@ export default function Dashboard({
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-white truncate group-hover:text-purple-200 transition-colors">
+                    <p className="text-xs font-bold text-white truncate group-hover:text-zinc-200 transition-colors">
                       {item.title}
                     </p>
                     <p className="text-[11px] text-zinc-500 truncate">
@@ -455,7 +455,7 @@ export default function Dashboard({
                       · {item.category}
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-purple-400 shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-white shrink-0" />
                 </button>
               );
             })}

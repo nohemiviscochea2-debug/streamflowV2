@@ -119,7 +119,7 @@ export default function AdultUnlockModal({
             role="dialog"
             aria-modal="true"
             aria-label="Activar Categoría Adulto +18"
-            className="w-full max-w-md bg-[#110822] border border-amber-500/35 rounded-3xl p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.9)] space-y-5"
+            className="w-full max-w-md bg-[#0a0a0c] border border-white/15 rounded-3xl p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.92)] space-y-5"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -161,14 +161,14 @@ export default function AdultUnlockModal({
                     onChange={(e) => setBirthDate(e.target.value)}
                     max={new Date().toISOString().split("T")[0]}
                     required
-                    className="w-full bg-[#090414] border border-purple-500/30 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-white outline-none [color-scheme:dark]"
+                    className="w-full bg-black border border-white/15 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-white outline-none [color-scheme:dark]"
                   />
                 </div>
               )}
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-purple-200 flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-purple-400" />
+                <label className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-zinc-300" />
                   <span>
                     {isFirstSetup
                       ? "Crea tu PIN o contraseña +18"
@@ -183,7 +183,7 @@ export default function AdultUnlockModal({
                     placeholder={isFirstSetup ? "Mínimo 4 caracteres o dígitos" : "Ingresa tu PIN o clave +18"}
                     autoFocus
                     required
-                    className="w-full bg-[#090414] border border-purple-500/30 focus:border-purple-400 rounded-xl px-4 py-2.5 pr-11 text-sm text-white outline-none"
+                    className="w-full bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 pr-11 text-sm text-white outline-none"
                   />
                   <button
                     type="button"
@@ -197,7 +197,7 @@ export default function AdultUnlockModal({
 
               {isFirstSetup && (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-purple-200">
+                  <label className="text-xs font-bold text-zinc-200">
                     Confirmar PIN o contraseña +18
                   </label>
                   <input
@@ -206,7 +206,7 @@ export default function AdultUnlockModal({
                     onChange={(e) => setConfirmPin(e.target.value)}
                     placeholder="Repite tu PIN o clave +18"
                     required
-                    className="w-full bg-[#090414] border border-purple-500/30 focus:border-purple-400 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
+                    className="w-full bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
                   />
                 </div>
               )}
@@ -229,7 +229,7 @@ export default function AdultUnlockModal({
                   type="submit"
                   disabled={isSubmitting}
                   className={cn(
-                    "px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-rose-600 hover:from-purple-500 hover:to-rose-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+                    "px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer transition-all disabled:opacity-50"
                   )}
                 >
                   {isFirstSetup ? <Check className="w-4 h-4" /> : <Lock className="w-4 h-4" />}

@@ -15,7 +15,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={install}
-        className="flex items-center gap-1.5 rounded-xl bg-purple-600/25 hover:bg-purple-600 border border-purple-500/40 px-3 py-1.5 text-xs font-bold text-purple-100 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white border border-white/25 px-3 py-1.5 text-xs font-bold text-white hover:text-black transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         title="Instalar AuraCine en este dispositivo"
       >
         <Download className="w-3.5 h-3.5" />
@@ -32,7 +32,7 @@ export const PWAInstallButton: React.FC = () => {
           onClick={() => setShowIOSGuide(true)}
           className="flex items-center gap-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Smartphone className="w-3.5 h-3.5 text-purple-400" />
+          <Smartphone className="w-3.5 h-3.5 text-zinc-200" />
           <span className="hidden sm:inline">Instalar</span>
         </button>
 
@@ -43,7 +43,7 @@ export const PWAInstallButton: React.FC = () => {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-3xl bg-[#110924] border border-purple-500/35 p-6 shadow-2xl space-y-4 text-left"
+              className="w-full max-w-sm rounded-3xl bg-[#0a0a0c] border border-white/15 p-6 shadow-2xl space-y-4 text-left"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-black text-white">Instalar en iPhone / iPad</h3>
@@ -63,7 +63,7 @@ export const PWAInstallButton: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full rounded-xl bg-purple-600 hover:bg-purple-500 py-2.5 text-xs font-bold text-white cursor-pointer"
+                className="w-full rounded-xl bg-white hover:bg-zinc-200 py-2.5 text-xs font-bold text-black cursor-pointer"
               >
                 Entendido
               </button>

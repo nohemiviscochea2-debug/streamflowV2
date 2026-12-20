@@ -5,232 +5,173 @@
       "description": "Catálogo de películas, series, anime y música MP3",
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "description": "Título de la película, serie o pista musical",
-          "maxLength": 200
-        },
-        "description": {
-          "type": "string",
-          "description": "Sinopsis o descripción del contenido",
-          "maxLength": 3000
-        },
-        "posterUrl": {
-          "type": "string",
-          "description": "URL de portada (opcional para música)",
-          "maxLength": 800000
-        },
-        "backdropUrl": {
-          "type": "string",
-          "description": "URL de fondo panorámico opcional",
-          "maxLength": 2000
-        },
-        "category": {
-          "type": "string",
-          "description": "Categoría (Movies, Series, Música, Anime, Doramas, Documentales, Animación, Adulto, etc.)",
-          "maxLength": 80
-        },
-        "type": {
-          "type": "string",
-          "description": "Tipo de contenido: movie, series o music",
-          "enum": ["movie", "series", "music"]
-        },
-        "artist": {
-          "type": "string",
-          "description": "Artista o banda para contenidos de tipo music",
-          "maxLength": 150
-        },
-        "album": {
-          "type": "string",
-          "description": "Álbum para contenidos de tipo music",
-          "maxLength": 150
-        },
-        "year": {
-          "type": "string",
-          "description": "Año de lanzamiento del contenido",
-          "maxLength": 20
-        },
-        "isFeatured": {
-          "type": "boolean",
-          "description": "Destacar este título en el Hero principal"
-        },
-        "durationSeconds": {
-          "type": "number",
-          "description": "Duración estimada en segundos"
-        },
-        "tags": {
-          "type": "array",
-          "description": "Etiquetas descriptivas del contenido"
-        },
-        "searchKeywords": {
-          "type": "array",
-          "description": "Palabras clave normalizadas para búsqueda rápida"
-        },
-        "servers": {
-          "type": "array",
-          "description": "Lista de servidores de video o audio"
-        },
-        "episodes": {
-          "type": "array",
-          "description": "Lista de episodios para series o animes"
-        },
-        "availableCountries": {
-          "type": "array",
-          "description": "Lista de códigos de países donde está disponible el contenido"
-        },
-        "addedAt": {
-          "type": "string",
-          "description": "Fecha y hora de publicación"
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Fecha y hora de última edición"
-        }
+        "title": { "type": "string", "description": "Título", "maxLength": 200 },
+        "description": { "type": "string", "description": "Sinopsis", "maxLength": 3000 },
+        "posterUrl": { "type": "string", "description": "URL o data URL de portada", "maxLength": 800000 },
+        "backdropUrl": { "type": "string", "description": "Fondo panorámico opcional", "maxLength": 2000 },
+        "category": { "type": "string", "description": "Categoría principal", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["movie", "series", "music"] },
+        "artist": { "type": "string", "maxLength": 150 },
+        "album": { "type": "string", "maxLength": 150 },
+        "year": { "type": "string", "maxLength": 20 },
+        "isFeatured": { "type": "boolean" },
+        "durationSeconds": { "type": "number" },
+        "tags": { "type": "array" },
+        "searchKeywords": { "type": "array" },
+        "servers": { "type": "array" },
+        "episodes": { "type": "array" },
+        "availableCountries": { "type": "array" },
+        "addedAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
       },
       "required": ["title", "category", "type"]
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Perfil privado del usuario autenticado (nombre, avatar, favoritos y preferencias)",
+      "description": "Perfil privado del usuario autenticado",
       "type": "object",
       "properties": {
-        "displayName": {
-          "type": "string",
-          "description": "Nombre visible elegido por el usuario",
-          "maxLength": 60
-        },
-        "photoURL": {
-          "type": "string",
-          "description": "Imagen de avatar o URL",
-          "maxLength": 250000
-        },
-        "favoriteIds": {
-          "type": "array",
-          "description": "Lista privada de IDs marcados como favoritos por el usuario"
-        },
-        "notificationsEnabled": {
-          "type": "boolean",
-          "description": "Preferencia general de notificaciones del usuario"
-        },
-        "notificationPrefs": {
-          "type": "object",
-          "description": "Preferencias por categoría (releases, music, account)"
-        },
-        "readNotificationIds": {
-          "type": "array",
-          "description": "IDs de notificaciones marcadas como leídas"
-        },
-        "dismissedNotificationIds": {
-          "type": "array",
-          "description": "IDs de notificaciones descartadas"
-        },
-        "dataSaverEnabled": {
-          "type": "boolean",
-          "description": "Modo ahorro de datos / red lenta por defecto"
-        },
-        "adultUnlocked": {
-          "type": "boolean",
-          "description": "Estado actual de desbloqueo de la categoría Adulto (+18)"
-        },
-        "adultAgeVerified": {
-          "type": "boolean",
-          "description": "Confirmación de mayoría de edad (+18)"
-        },
-        "adultBirthYear": {
-          "type": "number",
-          "description": "Año de nacimiento verificado para control +18"
-        },
-        "adultPinHash": {
-          "type": "string",
-          "description": "Hash SHA-256 con sal de la contraseña o PIN +18 del usuario",
-          "maxLength": 160
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Última actualización del perfil"
-        }
+        "displayName": { "type": "string", "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "friendCode": { "type": "string", "maxLength": 24 },
+        "favoriteIds": { "type": "array" },
+        "notificationsEnabled": { "type": "boolean" },
+        "notificationPrefs": { "type": "object" },
+        "readNotificationIds": { "type": "array" },
+        "dismissedNotificationIds": { "type": "array" },
+        "dataSaverEnabled": { "type": "boolean" },
+        "adultUnlocked": { "type": "boolean" },
+        "adultAgeVerified": { "type": "boolean" },
+        "adultBirthYear": { "type": "number" },
+        "adultPinHash": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string" }
       },
       "required": ["displayName", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Perfil público mínimo para búsqueda de amigos sin exponer correo privado",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "maxLength": 60 },
+        "searchName": { "type": "string", "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "friendCode": { "type": "string", "maxLength": 24 },
+        "lastActiveAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["displayName", "searchName", "friendCode", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Solicitud de amistad entre dos usuarios",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "fromName": { "type": "string", "maxLength": 60 },
+        "fromPhotoURL": { "type": "string", "maxLength": 250000 },
+        "fromFriendCode": { "type": "string", "maxLength": 24 },
+        "toName": { "type": "string", "maxLength": 60 },
+        "toPhotoURL": { "type": "string", "maxLength": 250000 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "status", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Relación de amistad entre dos usuarios",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "blockedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["participants", "createdAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Conversación privada 1 a 1 entre dos amigos",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string" },
+        "unreadBy": { "type": "object" }
+      },
+      "required": ["participants", "lastMessageAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Mensaje individual dentro de un chat 1 a 1",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["text", "share_content"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "sharedContent": { "type": "object" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["senderId", "kind", "text", "createdAt"]
+    },
+    "AppAnnouncement": {
+      "title": "AppAnnouncement",
+      "description": "Notificaciones y avisos globales publicados por administradores para Web y APK",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 500 },
+        "kind": { "type": "string", "enum": ["release", "music", "announcement"] },
+        "contentId": { "type": "string", "maxLength": 128 },
+        "posterUrl": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["title", "body", "kind", "createdAt"]
     },
     "MusicPlaylist": {
       "title": "MusicPlaylist",
       "description": "Lista de reproducción musical privada del usuario",
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "description": "Nombre de la lista",
-          "maxLength": 80
-        },
-        "description": {
-          "type": "string",
-          "description": "Descripción breve opcional",
-          "maxLength": 240
-        },
-        "trackIds": {
-          "type": "array",
-          "description": "IDs ordenados de canciones"
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Fecha de actualización"
-        }
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "trackIds": { "type": "array" },
+        "updatedAt": { "type": "string" }
       },
       "required": ["name", "trackIds", "updatedAt"]
     },
     "UserProgress": {
       "title": "UserProgress",
-      "description": "Progreso privado de reproducción de video o audio por usuario",
+      "description": "Progreso privado de reproducción",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "UID del propietario del progreso"
-        },
-        "contentId": {
-          "type": "string",
-          "description": "ID del contenido reproducido"
-        },
-        "lastTime": {
-          "type": "number",
-          "description": "Último segundo reproducido"
-        },
-        "duration": {
-          "type": "number",
-          "description": "Duración total en segundos para progreso exacto"
-        },
-        "completed": {
-          "type": "boolean",
-          "description": "Marca si el usuario terminó el título"
-        },
-        "lastEpisode": {
-          "type": "number",
-          "description": "Número del último episodio visto"
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Marca temporal de actualización"
-        }
+        "userId": { "type": "string" },
+        "contentId": { "type": "string" },
+        "lastTime": { "type": "number" },
+        "duration": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "lastEpisode": { "type": "number" },
+        "updatedAt": { "type": "string" }
       },
       "required": ["userId", "contentId", "lastTime"]
     }
   },
   "firestore": {
-    "/content/{contentId}": {
-      "schema": "Content",
-      "description": "Catálogo global de películas, series y música administrado por cuentas autorizadas"
-    },
-    "/users/{userId}": {
-      "schema": "UserProfile",
-      "description": "Datos de perfil privados accesibles únicamente por el propietario o administradores"
-    },
-    "/users/{userId}/playlists/{playlistId}": {
-      "schema": "MusicPlaylist",
-      "description": "Listas de reproducción musicales privadas por usuario"
-    },
-    "/user_progress/{progressId}": {
-      "schema": "UserProgress",
-      "description": "Progreso privado de reproducción por usuario"
-    }
+    "/content/{contentId}": { "schema": "Content", "description": "Catálogo global" },
+    "/users/{userId}": { "schema": "UserProfile", "description": "Perfil privado" },
+    "/users/{userId}/playlists/{playlistId}": { "schema": "MusicPlaylist", "description": "Listas de reproducción" },
+    "/user_progress/{progressId}": { "schema": "UserProgress", "description": "Progreso de reproducción" },
+    "/public_profiles/{userId}": { "schema": "PublicProfile", "description": "Directorio mínimo para amigos" },
+    "/friend_requests/{requestId}": { "schema": "FriendRequest", "description": "Solicitudes de amistad" },
+    "/friendships/{pairId}": { "schema": "Friendship", "description": "Amistades activas" },
+    "/chats/{chatId}": { "schema": "ChatThread", "description": "Hilos de chat 1 a 1" },
+    "/chats/{chatId}/messages/{messageId}": { "schema": "ChatMessage", "description": "Mensajes de chat" },
+    "/announcements/{announcementId}": { "schema": "AppAnnouncement", "description": "Avisos y estrenos globales para Web y APK" }
   }
 }

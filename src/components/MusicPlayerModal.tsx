@@ -26,6 +26,7 @@ import {
   ListPlus,
   Check,
   Zap,
+  Send,
 } from "lucide-react";
 import { ContentItem, MusicPlaylist } from "@/src/types";
 import { formatTime, parseImageUrl, cn } from "@/src/lib/utils";
@@ -55,6 +56,7 @@ interface MusicPlayerModalProps {
   onSelectTrack: (item: ContentItem) => void;
   myListIds: string[];
   onToggleMyList: (id: string) => void;
+  onShareToFriend?: (track: ContentItem) => void;
 }
 
 export default function MusicPlayerModal({
@@ -65,6 +67,7 @@ export default function MusicPlayerModal({
   onSelectTrack,
   myListIds,
   onToggleMyList,
+  onShareToFriend,
 }: MusicPlayerModalProps) {
   const { online, dataSaver, toggleDataSaver } = useNetworkQuality();
 
@@ -585,7 +588,7 @@ export default function MusicPlayerModal({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 72, opacity: 0 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-[400px] z-50 bg-[#0a0a0c]/96 border border-white/14 rounded-2xl p-3 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-3"
+            className="fixed bottom-[4.5rem] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:w-[400px] z-40 bg-[#0a0a0c]/96 border border-white/16 rounded-2xl p-3 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-3"
             onContextMenu={(e) => e.preventDefault()}
           >
             <div
@@ -593,9 +596,8 @@ export default function MusicPlayerModal({
               onClick={() => setIsMinimized(false)}
             >
               <div
-                className={`w-11 h-11 rounded-full overflow-hidden shrink-0 border border-white/20 relative ${
-                  isPlaying ? "animate-spin [animation-duration:8s]" : ""
-                }`}
+                className="w-11 h-11 rounded-full overflow-hidden shrink-0 border border-white/25 relative animate-vinyl-spin"
+                style={{ animationPlayState: isPlaying ? "running" : "paused" }}
               >
                 <img
                   src={coverSrc}
@@ -605,7 +607,7 @@ export default function MusicPlayerModal({
                   onError={() => setCoverFailed(true)}
                   draggable={false}
                 />
-                <div className="absolute inset-0 m-auto w-2.5 h-2.5 rounded-full bg-black border border-purple-400" />
+                <div className="absolute inset-0 m-auto w-2.5 h-2.5 rounded-full bg-black border border-white/75" />
               </div>
 
               <div className="min-w-0 flex-1">
@@ -686,7 +688,7 @@ export default function MusicPlayerModal({
             {/* Top Bar */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-zinc-200">
-                <Music className="w-4 h-4 text-purple-400" />
+                <Music className="w-4 h-4 text-white" />
                 <span className="text-xs font-extrabold uppercase tracking-wider">
                   Música
                 </span>
@@ -701,7 +703,7 @@ export default function MusicPlayerModal({
                     className={cn(
                       "h-8 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors",
                       dataSaver
-                        ? "bg-purple-600/30 border-purple-400 text-white"
+                        ? "bg-white border-white text-black"
                         : "bg-white/6 border-white/10 text-zinc-400 hover:text-white"
                     )}
                     title="Ahorro de datos para red lenta"
@@ -718,7 +720,7 @@ export default function MusicPlayerModal({
                       onClick={() => setShowServers(!showServers)}
                       className="h-8 px-2.5 rounded-full bg-white/6 hover:bg-white/12 border border-white/10 text-zinc-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
-                      <Settings className="w-3.5 h-3.5 text-purple-400" />
+                      <Settings className="w-3.5 h-3.5 text-zinc-200" />
                     </button>
                     {showServers && (
                       <div className="absolute right-0 top-full mt-2 w-44 bg-[#0a0a0c] border border-white/14 rounded-2xl overflow-hidden shadow-2xl z-30">
@@ -731,7 +733,7 @@ export default function MusicPlayerModal({
                               setShowServers(false);
                             }}
                             className={`w-full text-left px-3.5 py-2 text-xs font-bold cursor-pointer hover:bg-white/10 ${
-                              idx === serverIndex ? "text-white bg-purple-600/20" : "text-zinc-300"
+                              idx === serverIndex ? "text-white bg-white/12" : "text-zinc-300"
                             }`}
                           >
                             {srv.name || `Servidor ${idx + 1}`}
@@ -764,7 +766,7 @@ export default function MusicPlayerModal({
             {/* Body: Vinyl vs Queue vs Info vs Playlist */}
             {isResolving ? (
               <div className="py-20 flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-8 h-8 text-purple-400 animate-spin" />
+                <RefreshCw className="w-8 h-8 text-white animate-spin" />
                 <span className="text-xs font-semibold text-zinc-400">
                   Conectando audio...
                 </span>
@@ -788,7 +790,7 @@ export default function MusicPlayerModal({
                   <button
                     type="button"
                     onClick={() => setActivePanel("none")}
-                    className="text-xs text-purple-300 hover:text-white font-bold cursor-pointer"
+                    className="text-xs text-zinc-300 hover:text-white font-bold cursor-pointer"
                   >
                     Ver vinilo
                   </button>
@@ -807,7 +809,7 @@ export default function MusicPlayerModal({
                         className={cn(
                           "w-full flex items-center gap-3 p-2 rounded-xl text-left cursor-pointer border transition-colors",
                           active
-                            ? "bg-white/10 border-purple-400/60 text-white"
+                            ? "bg-white/12 border-white/45 text-white"
                             : "bg-black/50 border-white/6 text-zinc-300 hover:bg-white/8"
                         )}
                       >
@@ -828,7 +830,7 @@ export default function MusicPlayerModal({
                             {track.artist || "Música"}
                           </p>
                         </div>
-                        {active && <Play className="w-3.5 h-3.5 text-purple-400 fill-current shrink-0" />}
+                        {active && <Play className="w-3.5 h-3.5 text-white fill-current shrink-0" />}
                       </button>
                     );
                   })}
@@ -843,7 +845,7 @@ export default function MusicPlayerModal({
                   <button
                     type="button"
                     onClick={() => setActivePanel("none")}
-                    className="text-xs text-purple-300 hover:text-white font-bold cursor-pointer"
+                    className="text-xs text-zinc-300 hover:text-white font-bold cursor-pointer"
                   >
                     Ver vinilo
                   </button>
@@ -881,7 +883,7 @@ export default function MusicPlayerModal({
                   <button
                     type="button"
                     onClick={() => setActivePanel("none")}
-                    className="text-xs text-purple-300 hover:text-white font-bold cursor-pointer"
+                    className="text-xs text-zinc-300 hover:text-white font-bold cursor-pointer"
                   >
                     Listo
                   </button>
@@ -894,7 +896,7 @@ export default function MusicPlayerModal({
                         createPlaylist("Favoritas", item.id);
                         setActivePanel("none");
                       }}
-                      className="w-full p-4 rounded-2xl border border-dashed border-white/20 text-xs font-bold text-purple-200 hover:bg-white/6 cursor-pointer"
+                      className="w-full p-4 rounded-2xl border border-dashed border-white/25 text-xs font-bold text-zinc-200 hover:bg-white/6 cursor-pointer"
                     >
                       + Crear mi primera lista ("Favoritas")
                     </button>
@@ -914,7 +916,7 @@ export default function MusicPlayerModal({
                               ({pl.trackIds.length})
                             </span>
                           </span>
-                          {exists && <Check className="w-4 h-4 text-purple-400" />}
+                          {exists && <Check className="w-4 h-4 text-white" />}
                         </button>
                       );
                     })
@@ -926,19 +928,18 @@ export default function MusicPlayerModal({
               <div className="flex flex-col items-center justify-center py-2 gap-4">
                 <div className="relative">
                   <div
-                    className={`absolute -inset-6 rounded-full bg-purple-600/22 blur-2xl transition-opacity duration-700 ${
-                      isPlaying ? "opacity-100" : "opacity-25"
+                    className={`absolute -inset-6 rounded-full bg-white/12 blur-2xl transition-opacity duration-700 ${
+                      isPlaying ? "opacity-100 animate-soft-pulse" : "opacity-20"
                     }`}
                   />
                   <div
-                    className={`w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-black border-4 border-white/12 p-4 shadow-2xl relative flex items-center justify-center ${
-                      isPlaying ? "animate-spin [animation-duration:10s]" : ""
-                    }`}
+                    className="w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-black border-4 border-white/15 p-4 shadow-2xl relative flex items-center justify-center animate-vinyl-spin"
+                    style={{ animationPlayState: isPlaying ? "running" : "paused" }}
                   >
-                    <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
+                    <div className="absolute inset-3 rounded-full border border-white/12 pointer-events-none" />
                     <div className="absolute inset-7 rounded-full border border-white/8 pointer-events-none" />
-                    <div className="absolute inset-11 rounded-full border border-purple-400/20 pointer-events-none" />
-                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-white/25 relative">
+                    <div className="absolute inset-11 rounded-full border border-white/20 pointer-events-none" />
+                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-white/30 relative">
                       <img
                         src={coverSrc}
                         alt={item.title}
@@ -947,17 +948,17 @@ export default function MusicPlayerModal({
                         onError={() => setCoverFailed(true)}
                         draggable={false}
                       />
-                      <div className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-black border-2 border-purple-400" />
+                      <div className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-black border-2 border-white/80" />
                     </div>
                   </div>
                 </div>
 
                 {/* Equalizer Bars */}
-                <div className="flex items-end justify-center gap-1 h-5">
-                  {[0, 120, 240, 80, 180, 60, 210].map((delay, idx) => (
+                <div className="flex items-end justify-center gap-1.5 h-6">
+                  {[0, 120, 240, 80, 180, 60, 210, 150, 40].map((delay, idx) => (
                     <span
                       key={idx}
-                      className={`w-1 rounded-full bg-gradient-to-t from-white to-purple-400 ${
+                      className={`w-1 rounded-full bg-gradient-to-t from-zinc-500 to-white transition-all ${
                         isPlaying ? "h-5 animate-eq-bar" : "h-1.5 opacity-30"
                       }`}
                       style={isPlaying ? { animationDelay: `${delay}ms` } : undefined}
@@ -977,7 +978,7 @@ export default function MusicPlayerModal({
                     {networkState === "offline" ? (
                       <WifiOff className="w-4 h-4 text-red-400 shrink-0" />
                     ) : (
-                      <RefreshCw className="w-4 h-4 text-purple-400 animate-spin shrink-0" />
+                      <RefreshCw className="w-4 h-4 text-white animate-spin shrink-0" />
                     )}
                     <span>
                       {retryCountdown !== null
@@ -1005,9 +1006,9 @@ export default function MusicPlayerModal({
 
             {/* Error Notice */}
             {audioError && !isResolving && (
-              <div className="p-3 rounded-2xl bg-[#111114] border border-purple-500/35 flex items-center justify-between gap-3 text-xs">
+              <div className="p-3 rounded-2xl bg-[#111114] border border-white/25 flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 text-zinc-200">
-                  <AlertCircle className="w-4 h-4 text-purple-400 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-zinc-200 shrink-0" />
                   <span>No se pudo reproducir desde esta fuente.</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1061,7 +1062,7 @@ export default function MusicPlayerModal({
                       />
                     </div>
                     <div
-                      className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-white to-purple-400 pointer-events-none"
+                      className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-zinc-300 to-white pointer-events-none"
                       style={{ width: `${playedPercent}%` }}
                     />
                     <input
@@ -1117,7 +1118,7 @@ export default function MusicPlayerModal({
                     type="button"
                     onClick={() => setIsShuffling(!isShuffling)}
                     className={`p-2 rounded-full transition-colors cursor-pointer ${
-                      isShuffling ? "text-purple-300 bg-purple-600/25" : "text-zinc-500 hover:text-white"
+                      isShuffling ? "text-black bg-white" : "text-zinc-500 hover:text-white"
                     }`}
                     title="Aleatorio"
                   >
@@ -1137,7 +1138,7 @@ export default function MusicPlayerModal({
                   <button
                     type="button"
                     onClick={togglePlay}
-                    className="w-14 h-14 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition-transform ring-2 ring-purple-500/50 active:scale-95 cursor-pointer"
+                    className="w-14 h-14 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition-transform ring-2 ring-white/40 active:scale-95 cursor-pointer"
                     title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
                   >
                     {isPlaying ? (
@@ -1161,7 +1162,7 @@ export default function MusicPlayerModal({
                     type="button"
                     onClick={() => setIsLooping(!isLooping)}
                     className={`p-2 rounded-full transition-colors cursor-pointer ${
-                      isLooping ? "text-purple-300 bg-purple-600/25" : "text-zinc-500 hover:text-white"
+                      isLooping ? "text-black bg-white" : "text-zinc-500 hover:text-white"
                     }`}
                     title="Repetir"
                   >
@@ -1246,7 +1247,7 @@ export default function MusicPlayerModal({
                         className={cn(
                           "w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors",
                           sleepMinutes > 0
-                            ? "text-purple-300 bg-purple-600/25"
+                            ? "text-black bg-white"
                             : "text-zinc-400 hover:text-white hover:bg-white/10"
                         )}
                         title="Temporizador de apagado"
@@ -1318,13 +1319,25 @@ export default function MusicPlayerModal({
                       <Info className="w-3.5 h-3.5" />
                     </button>
 
+                    {onShareToFriend && (
+                      <button
+                        type="button"
+                        onClick={() => onShareToFriend(item)}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                        title="Enviar a amigo"
+                        aria-label="Enviar canción a amigo"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => onToggleMyList(item.id)}
                       className={cn(
                         "w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer",
                         isSaved
-                          ? "text-purple-400 bg-purple-600/20"
+                          ? "text-white bg-white/16"
                           : "text-zinc-400 hover:text-white hover:bg-white/10"
                       )}
                       title={isSaved ? "En Favoritos" : "Favorito"}

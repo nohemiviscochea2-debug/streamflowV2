@@ -10,6 +10,7 @@ import {
 } from "react-router-dom";
 import Home from "./components/Home";
 import CustomCursor from "./components/CustomCursor";
+import StarfieldBackground from "./components/StarfieldBackground";
 import "./lib/catalogCache";
 import {
   isAdminEmail,
@@ -55,9 +56,9 @@ function AdminRoute({
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
+      <div className="min-h-screen bg-transparent flex items-center justify-center relative z-10">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-10 h-10 border-2 border-purple-500 border-t-transparent rounded-full animate-spin" />
+          <div className="w-10 h-10 border-2 border-white border-t-transparent rounded-full animate-spin" />
           <span className="text-zinc-400 font-bold text-xs uppercase tracking-widest">
             Verificando sesión...
           </span>
@@ -68,11 +69,9 @@ function AdminRoute({
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-black text-white relative overflow-hidden">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-purple-600/12 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[#0a0a0c] border border-white/10 p-8 rounded-3xl shadow-2xl text-center space-y-6">
-          <div className="w-16 h-16 bg-white/5 border border-white/15 rounded-2xl flex items-center justify-center mx-auto text-purple-400">
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-transparent text-white relative z-10">
+        <div className="relative z-10 max-w-md w-full bg-[#0a0a0c]/95 backdrop-blur-xl border border-white/12 p-8 rounded-3xl shadow-2xl text-center space-y-6">
+          <div className="w-16 h-16 bg-white/6 border border-white/15 rounded-2xl flex items-center justify-center mx-auto text-white">
             <Film className="w-8 h-8" />
           </div>
 
@@ -81,7 +80,7 @@ function AdminRoute({
               Panel de Administración
             </h1>
             <p className="text-zinc-400 text-xs leading-relaxed">
-              Área restringida de <span className="text-white font-bold">StreamFlow · AuraCine</span>. Inicia sesión con una cuenta administradora autorizada para gestionar películas, series y música.
+              Área restringida de <span className="text-white font-bold">StreamFlow · AuraCine</span>. Inicia sesión con una cuenta administradora autorizada para gestionar películas, series, música y avisos.
             </p>
           </div>
 
@@ -102,7 +101,7 @@ function AdminRoute({
             </button>
             <Link
               to="/"
-              className="w-full flex items-center justify-center gap-2 bg-[#111114] hover:bg-zinc-900 border border-white/10 text-zinc-300 py-3 px-6 rounded-2xl font-bold text-xs transition-all"
+              className="w-full flex items-center justify-center gap-2 bg-[#111114] hover:bg-zinc-900 border border-white/12 text-zinc-300 py-3 px-6 rounded-2xl font-bold text-xs transition-all"
             >
               <ArrowLeft className="w-4 h-4" />
               Volver al Catálogo
@@ -117,10 +116,8 @@ function AdminRoute({
 
   if (!isAuthorized) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-black text-white relative overflow-hidden">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-md w-full bg-[#0a0a0c] border border-white/10 p-8 rounded-3xl shadow-2xl text-center space-y-6">
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-transparent text-white relative z-10">
+        <div className="relative z-10 max-w-md w-full bg-[#0a0a0c]/95 backdrop-blur-xl border border-white/12 p-8 rounded-3xl shadow-2xl text-center space-y-6">
           <div className="w-16 h-16 bg-red-600/15 border border-red-500/35 rounded-2xl flex items-center justify-center mx-auto text-red-400">
             <UserX className="w-8 h-8" />
           </div>
@@ -151,7 +148,7 @@ function AdminRoute({
             </button>
             <Link
               to="/"
-              className="w-full flex items-center justify-center gap-2 bg-[#111114] hover:bg-zinc-900 border border-white/10 text-zinc-300 py-3 px-6 rounded-2xl font-bold text-xs transition-all"
+              className="w-full flex items-center justify-center gap-2 bg-[#111114] hover:bg-zinc-900 border border-white/12 text-zinc-300 py-3 px-6 rounded-2xl font-bold text-xs transition-all"
             >
               <ArrowLeft className="w-4 h-4" />
               Volver a la página principal
@@ -203,8 +200,8 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-[#0a0a0c] border border-white/12 rounded-3xl p-7 shadow-2xl space-y-6 text-center">
+    <div className="min-h-screen bg-transparent text-white flex items-center justify-center p-4 relative z-10">
+      <div className="max-w-md w-full bg-[#0a0a0c]/95 backdrop-blur-xl border border-white/12 rounded-3xl p-7 shadow-2xl space-y-6 text-center">
         <div className="w-16 h-16 mx-auto rounded-2xl overflow-hidden border border-white/20 bg-black flex items-center justify-center">
           <img src="/pwa-192x192.png" alt="AuraCine" className="w-full h-full object-cover" />
         </div>
@@ -252,7 +249,7 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
               className="w-full py-3 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center justify-center gap-2"
             >
               <ExternalLink className="w-4 h-4" />
-              <span>Abrir AuraCine APK</span>
+              <span>Abrir StreamFlow APK</span>
             </a>
 
             <div className="space-y-1.5">
@@ -263,7 +260,7 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
                 <button
                   type="button"
                   onClick={handleCopyCode}
-                  className="text-[11px] font-bold text-purple-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] font-bold text-zinc-200 hover:text-white flex items-center gap-1 cursor-pointer"
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? "Copiado" : "Copiar código"}</span>
@@ -321,7 +318,7 @@ function AppRoutes({
   }
 
   return (
-    <div className="min-h-screen bg-black overflow-x-hidden text-white">
+    <div className="min-h-screen bg-transparent overflow-x-hidden text-white relative z-10">
       <Routes>
         <Route path="/" element={<Home user={user} />} />
         <Route path="/ver/:contentId" element={<WatchRoute user={user} />} />
@@ -331,37 +328,38 @@ function AppRoutes({
           path="/admin-portal-secure"
           element={
             <AdminRoute user={user} authLoading={authLoading}>
-              <div className="relative bg-black min-h-screen">
-                <header className="sticky top-0 z-40 bg-black/92 backdrop-blur-xl border-b border-white/10 px-4 md:px-8 py-3.5 flex items-center justify-between">
+              <div className="relative bg-transparent min-h-screen">
+                <header className="sticky top-0 z-40 bg-black/88 backdrop-blur-xl border-b border-white/10 px-4 md:px-8 py-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
                     <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-                      <div className="w-8 h-8 rounded-lg bg-white text-black flex items-center justify-center font-black text-xs tracking-tighter ring-1 ring-purple-500/50">
+                      <div className="w-8 h-8 rounded-lg bg-white text-black flex items-center justify-center font-black text-xs tracking-tighter">
                         SF
                       </div>
                       <span className="text-base sm:text-lg font-black tracking-tight text-white group-hover:text-zinc-200 transition-colors whitespace-nowrap">
                         StreamFlow
                       </span>
                       <span className="text-xs text-zinc-400 font-semibold hidden sm:inline whitespace-nowrap">
-                        · AuraCine Admin
+                        · Admin
                       </span>
                     </Link>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-zinc-400 font-mono hidden sm:inline-block">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs text-zinc-400 font-mono hidden md:inline-block truncate max-w-[220px]">
                       {user?.email}
                     </span>
                     <Link
                       to="/"
-                      className="bg-[#111114] hover:bg-zinc-900 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all border border-white/12 active:scale-95"
+                      className="bg-[#111114] hover:bg-zinc-900 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all border border-white/12 active:scale-95 whitespace-nowrap"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      Ver Catálogo
+                      <span className="hidden sm:inline">Ver Catálogo</span>
+                      <span className="sm:hidden">Inicio</span>
                     </Link>
                     <button
                       onClick={logout}
                       title="Cerrar sesión"
-                      className="bg-white/5 hover:bg-purple-600/25 text-zinc-200 hover:text-white p-2 rounded-xl border border-white/12 transition-all active:scale-95 cursor-pointer"
+                      className="bg-white/6 hover:bg-white/15 text-zinc-200 hover:text-white p-2 rounded-xl border border-white/12 transition-all active:scale-95 cursor-pointer"
                     >
                       <LogOut className="w-4 h-4" />
                     </button>
@@ -372,7 +370,7 @@ function AppRoutes({
                   <Suspense
                     fallback={
                       <div className="min-h-[60vh] flex items-center justify-center">
-                        <div className="w-9 h-9 border-2 border-purple-500 border-t-transparent rounded-full animate-spin" />
+                        <div className="w-9 h-9 border-2 border-white border-t-transparent rounded-full animate-spin" />
                       </div>
                     }
                   >
@@ -411,7 +409,7 @@ class AppErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen bg-black text-white flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-[#0a0a0c] border border-white/12 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-white/5 border border-white/12 flex items-center justify-center text-purple-400">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-white/6 border border-white/12 flex items-center justify-center text-white">
               <Film className="w-7 h-7" />
             </div>
             <div className="space-y-2">
@@ -459,11 +457,13 @@ export default function App() {
 
   return (
     <AppErrorBoundary>
-      <CustomCursor />
-      <Router>
-        <AppRoutes user={user} authLoading={authLoading} logout={logout} />
-      </Router>
+      <div className="min-h-screen bg-black text-white relative">
+        <StarfieldBackground />
+        <CustomCursor />
+        <Router>
+          <AppRoutes user={user} authLoading={authLoading} logout={logout} />
+        </Router>
+      </div>
     </AppErrorBoundary>
   );
 }
-

@@ -11,17 +11,19 @@ export interface AppNotification {
   id: string;
   title: string;
   body: string;
-  kind: "release" | "music" | "account";
+  kind: "release" | "music" | "account" | "chat" | "announcement";
   timestamp: number;
   contentItem?: ContentItem;
+  contentId?: string;
 }
 
 export interface LiveToastEvent {
   id: string;
   title: string;
   body: string;
-  kind: "release" | "music" | "account";
+  kind: "release" | "music" | "account" | "chat" | "announcement";
   contentItem?: ContentItem;
+  chatFriendUid?: string;
 }
 
 const NOTIF_ENABLED_KEY = "auracine_notifications_enabled";
@@ -37,6 +39,8 @@ const DEFAULT_PREFS: NotificationPrefs = {
   releases: true,
   music: true,
   account: true,
+  chat: true,
+  announcements: true,
 };
 
 let nativePermissionCache: BrowserPermissionState = "default";
@@ -136,6 +140,8 @@ export function getNotificationPrefs(): NotificationPrefs {
       releases: typeof parsed?.releases === "boolean" ? parsed.releases : true,
       music: typeof parsed?.music === "boolean" ? parsed.music : true,
       account: typeof parsed?.account === "boolean" ? parsed.account : true,
+      chat: typeof parsed?.chat === "boolean" ? parsed.chat : true,
+      announcements: typeof parsed?.announcements === "boolean" ? parsed.announcements : true,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -193,6 +199,8 @@ export function emitLiveReleaseToast(toast: LiveToastEvent): void {
   if (toast.kind === "music" && !prefs.music) return;
   if (toast.kind === "release" && !prefs.releases) return;
   if (toast.kind === "account" && !prefs.account) return;
+  if (toast.kind === "chat" && prefs.chat === false) return;
+  if (toast.kind === "announcement" && prefs.announcements === false) return;
   window.dispatchEvent(new CustomEvent(LIVE_TOAST_EVENT, { detail: toast }));
 }
 
@@ -238,6 +246,8 @@ export async function loadNotificationPrefsFromCloud(): Promise<void> {
           releases: data.notificationPrefs.releases ?? true,
           music: data.notificationPrefs.music ?? true,
           account: data.notificationPrefs.account ?? true,
+          chat: data.notificationPrefs.chat ?? true,
+          announcements: data.notificationPrefs.announcements ?? true,
         };
         localStorage.setItem(`${NOTIF_PREFS_KEY}_${user.uid}`, JSON.stringify(merged));
       }
@@ -327,7 +337,8 @@ function stableNotificationId(tag?: string): number {
 export function sendBrowserNotification(
   title: string,
   body: string,
-  tag?: string
+  tag?: string,
+  extra?: { contentId?: string; chatFriendUid?: string }
 ): boolean {
   if (typeof window === "undefined" || !getNotificationsEnabled()) {
     return false;
@@ -347,6 +358,7 @@ export function sendBrowserNotification(
               title,
               body,
               channelId: ANDROID_CHANNEL_ID,
+              extra: extra || undefined,
               schedule: { at: new Date(Date.now() + 200) },
             },
           ],
@@ -372,6 +384,27 @@ export function sendBrowserNotification(
     console.warn("Could not display browser notification:", err);
     return false;
   }
+}
+
+export function registerNativeNotificationTapHandler(
+  onAction: (extra: { contentId?: string; chatFriendUid?: string }) => void
+): () => void {
+  if (!isNativePlatform()) return () => {};
+  let removeFn: (() => void) | null = null;
+  void LocalNotifications.addListener("localNotificationActionPerformed", (ev) => {
+    const extra = ev?.notification?.extra as
+      | { contentId?: string; chatFriendUid?: string }
+      | undefined;
+    if (extra) onAction(extra);
+  }).then((handle) => {
+    removeFn = () => {
+      void handle.remove();
+    };
+  }).catch(() => {});
+
+  return () => {
+    if (removeFn) removeFn();
+  };
 }
 
 export async function requestBrowserNotificationPermission(): Promise<BrowserPermissionState> {
@@ -440,17 +473,59 @@ export function formatRelativeTime(timestampMs: number): string {
 export function buildCatalogNotifications(
   content: ContentItem[],
   isSignedIn: boolean,
-  adultUnlocked = false
+  adultUnlocked = false,
+  announcements: Array<{
+    id: string;
+    title: string;
+    body: string;
+    kind: "release" | "music" | "announcement";
+    contentId?: string;
+    createdAt?: any;
+  }> = []
 ): AppNotification[] {
   const notifications: AppNotification[] = [];
   const prefs = getNotificationPrefs();
   const dismissed = new Set(getDismissedNotificationIds());
+
+  // Admin announcements / published broadcasts first
+  announcements.slice(0, 12).forEach((ann) => {
+    if (ann.kind === "announcement" && prefs.announcements === false) return;
+    if (ann.kind === "release" && !prefs.releases) return;
+    if (ann.kind === "music" && !prefs.music) return;
+    const id = `ann_${ann.id}`;
+    if (dismissed.has(id)) return;
+    const ts =
+      ann.createdAt && typeof ann.createdAt === "object" && "seconds" in ann.createdAt
+        ? Number(ann.createdAt.seconds) * 1000
+        : typeof ann.createdAt === "number"
+        ? ann.createdAt
+        : Date.now();
+    const matchedItem = ann.contentId
+      ? content.find((c) => c.id === ann.contentId)
+      : undefined;
+    if (matchedItem && isAdultContentItem(matchedItem) && !adultUnlocked) return;
+
+    notifications.push({
+      id,
+      title: ann.title,
+      body: ann.body,
+      kind: ann.kind,
+      timestamp: ts,
+      contentItem: matchedItem,
+      contentId: ann.contentId,
+    });
+  });
+
+  const annContentIds = new Set(
+    announcements.map((a) => a.contentId).filter((x): x is string => Boolean(x))
+  );
 
   const safeContent = adultUnlocked
     ? content
     : content.filter((item) => !isAdultContentItem(item));
 
   safeContent.slice(0, 14).forEach((item) => {
+    if (annContentIds.has(item.id)) return; // avoid duplicate entry for same release
     const isMusic = item.type === "music" || item.category === "Música";
     if (isMusic && !prefs.music) return;
     if (!isMusic && !prefs.releases) return;
@@ -484,14 +559,14 @@ export function buildCatalogNotifications(
           ? {
               id: acctId,
               title: "Cuenta y listas sincronizadas",
-              body: "Tu perfil, Favoritos, progreso y listas musicales están guardados en la nube.",
+              body: "Tu perfil, Favoritos, progreso, amigos y listas están guardados en la nube.",
               kind: "account",
               timestamp: Date.now() - 120000,
             }
           : {
               id: acctId,
               title: "Activa tu cuenta de StreamFlow",
-              body: "Inicia sesión para sincronizar progreso, listas de música y alertas entre Web y APK.",
+              body: "Inicia sesión para chatear con amigos, sincronizar progreso y recibir alertas en la APK.",
               kind: "account",
               timestamp: Date.now() - 120000,
             }
@@ -499,5 +574,5 @@ export function buildCatalogNotifications(
     }
   }
 
-  return notifications;
+  return notifications.sort((a, b) => b.timestamp - a.timestamp);
 }

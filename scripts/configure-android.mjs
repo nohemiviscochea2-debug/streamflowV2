@@ -51,7 +51,7 @@ const bgXmlPath = path.join(resDir, "values", "ic_launcher_background.xml");
 if (fs.existsSync(bgXmlPath)) {
   fs.writeFileSync(
     bgXmlPath,
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#080410</color>\n</resources>\n`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#000000</color>\n</resources>\n`,
     "utf8"
   );
 }

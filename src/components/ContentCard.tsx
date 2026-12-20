@@ -126,7 +126,7 @@ function ContentCard({
           aspect === "square" ? "aspect-square" : "aspect-[2/3]",
           isConcealed
             ? "border-rose-500/35 group-hover:border-rose-400/80 group-focus-visible:border-amber-400"
-            : "border-white/10 group-hover:border-purple-400/70 group-focus-visible:border-white"
+            : "border-white/10 group-hover:border-white/55 group-focus-visible:border-white"
         )}
       >
         <img
@@ -189,7 +189,7 @@ function ContentCard({
             {/* Center Hover Play/Listen Button */}
             {!isAdultBlurred && (
               <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-200">
-                <div className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center shadow-2xl ring-2 ring-purple-500/60 transform scale-90 group-hover:scale-100 transition-transform duration-200">
+                <div className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center shadow-2xl ring-2 ring-white/40 transform scale-90 group-hover:scale-100 transition-transform duration-200">
                   {isMusic ? (
                     <Music className="w-5 h-5" />
                   ) : (
@@ -203,7 +203,7 @@ function ContentCard({
             <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-10">
               <div className="w-7 h-7 rounded-lg bg-black/75 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 pointer-events-none">
                 {isMusic ? (
-                  <Music className="w-3.5 h-3.5 text-purple-300" />
+                  <Music className="w-3.5 h-3.5 text-zinc-200" />
                 ) : item.type === "series" ? (
                   <Tv className="w-3.5 h-3.5" />
                 ) : (
@@ -239,7 +239,7 @@ function ContentCard({
                   className={cn(
                     "w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer backdrop-blur-md shadow-md active:scale-90",
                     isBookmarked
-                      ? "bg-purple-600 text-white hover:bg-purple-500"
+                      ? "bg-white text-black hover:bg-zinc-200"
                       : "bg-black/75 text-zinc-300 hover:text-white hover:bg-black/95 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 border border-white/20"
                   )}
                 >
@@ -252,7 +252,7 @@ function ContentCard({
             {progressPercent > 0 && (
               <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
                 <div
-                  className="h-full bg-gradient-to-r from-white to-purple-400 transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-zinc-400 to-white transition-all duration-300"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
@@ -268,7 +268,7 @@ function ContentCard({
             "font-bold text-xs sm:text-sm transition-colors leading-snug line-clamp-1",
             isAdultLocked
               ? "text-zinc-500 blur-[4px] select-none"
-              : "text-white group-hover:text-purple-300"
+              : "text-white group-hover:text-zinc-200"
           )}
           title={isAdultLocked ? "Contenido +18 protegido" : item.title}
         >

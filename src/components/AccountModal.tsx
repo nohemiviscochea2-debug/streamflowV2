@@ -24,6 +24,8 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { invalidateUserProfileCache } from "@/src/lib/userProfileSync";
+import { syncMyPublicProfile } from "@/src/lib/social";
+import { useNetworkQuality } from "@/src/hooks/useNetworkQuality";
 import {
   auth,
   db,
@@ -51,7 +53,7 @@ import {
   toggleAdultBlurCovers,
 } from "@/src/lib/adultAccess";
 import { isNativePlatform } from "@/src/lib/apiConfig";
-import { ContentItem } from "@/src/types";
+import { ContentItem, NotificationPrefs } from "@/src/types";
 import { parseImageUrl, cn } from "@/src/lib/utils";
 import { toggleMyList, clearMyList } from "@/src/lib/myList";
 import * as notificationsLib from "@/src/lib/notifications";
@@ -61,6 +63,8 @@ import {
   getBrowserNotificationPermission,
   getNotificationsEnabled,
   setNotificationsEnabled,
+  getNotificationPrefs,
+  setNotificationPrefs,
   getReadNotificationIds,
   markNotificationAsRead,
   markAllNotificationsAsRead,
@@ -99,6 +103,10 @@ import {
   BellRing,
   CheckCheck,
   Link2,
+  Zap,
+  MessageCircle,
+  Megaphone,
+  Smartphone,
 } from "lucide-react";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
@@ -136,6 +144,7 @@ export default function AccountModal({
   onRequestAdultUnlock,
 }: AccountModalProps) {
   const navigate = useNavigate();
+  const { dataSaver, toggleDataSaver } = useNetworkQuality();
   const [activeSection, setActiveSection] = useState<AccountSection>(initialSection);
 
   // Profile state
@@ -186,6 +195,7 @@ export default function AccountModal({
     getNotificationsEnabled()
   );
   const [readIds, setReadIds] = useState<string[]>(() => getReadNotificationIds());
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => getNotificationPrefs());
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
 
   // Password change state
@@ -224,6 +234,7 @@ export default function AccountModal({
       }
       setNotifsEnabled(getNotificationsEnabled());
       setReadIds(getReadNotificationIds());
+      setNotifPrefs(getNotificationPrefs());
       setProfileMessage(null);
       setPasswordStatus(null);
       setDeleteError(null);
@@ -410,6 +421,12 @@ export default function AccountModal({
         handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
       }
 
+      invalidateUserProfileCache(user.uid);
+      await syncMyPublicProfile({
+        displayName: cleanName.slice(0, 60),
+        photoURL: photoURL || "",
+      }).catch(() => {});
+
       localStorage.setItem(
         `auracine_profile_${user.uid}`,
         JSON.stringify({
@@ -569,6 +586,15 @@ export default function AccountModal({
     setNotificationsEnabled(next);
   };
 
+  const handleToggleNotifPref = (key: keyof NotificationPrefs) => {
+    const next: NotificationPrefs = {
+      ...notifPrefs,
+      [key]: notifPrefs[key] === false ? true : false,
+    };
+    setNotifPrefs(next);
+    setNotificationPrefs(next);
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordStatus(null);
@@ -675,6 +701,7 @@ export default function AccountModal({
     const purgeUserData = async () => {
       try {
         await deleteDoc(doc(db, "users", uid));
+        await deleteDoc(doc(db, "public_profiles", uid)).catch(() => {});
         invalidateUserProfileCache(uid);
       } catch {
         // ignore if doc did not exist
@@ -763,40 +790,48 @@ export default function AccountModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[9990] bg-black/85 backdrop-blur-xl flex items-center justify-center p-2 sm:p-4 md:p-6"
+          className="fixed inset-0 z-[9990] bg-black/88 backdrop-blur-xl flex items-end sm:items-center justify-center p-0 sm:p-4 md:p-6"
           onClick={onClose}
         >
           <motion.div
-            initial={{ scale: 0.96, opacity: 0, y: 16 }}
+            initial={{ scale: 0.96, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.96, opacity: 0, y: 16 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ scale: 0.96, opacity: 0, y: 20 }}
+            transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label="Cuenta"
-            className="w-[96vw] max-w-6xl h-[92vh] max-h-[860px] bg-[#0b0617] border border-purple-500/30 rounded-3xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col"
+            className="w-full sm:w-[96vw] max-w-6xl h-[93dvh] sm:h-[90vh] max-h-[860px] bg-[#070709] border-t sm:border border-white/15 rounded-t-3xl sm:rounded-3xl shadow-[0_32px_90px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col"
           >
             {/* Large Window Top Bar */}
-            <div className="px-5 sm:px-8 py-4 sm:py-5 bg-[#110822] border-b border-purple-500/20 flex items-center justify-between gap-4 shrink-0">
+            <div className="px-4 sm:px-8 py-4 sm:py-5 bg-[#0c0c0f] border-b border-white/10 flex items-center justify-between gap-4 shrink-0">
               <div className="flex items-center gap-3.5 min-w-0">
                 {photoURL ? (
                   <img
                     src={photoURL}
                     alt={displayName}
                     referrerPolicy="no-referrer"
-                    className="w-10 h-10 rounded-full object-cover border border-purple-400/60 shrink-0"
+                    className="w-10 h-10 rounded-full object-cover border border-white/40 shrink-0"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-purple-600/25 border border-purple-500/40 flex items-center justify-center text-purple-300 font-black text-base shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white font-black text-base shrink-0">
                     {user ? displayName.charAt(0).toUpperCase() : <UserIcon className="w-5 h-5" />}
                   </div>
                 )}
 
                 <div className="min-w-0">
-                  <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                    Cuenta
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg sm:text-2xl font-black tracking-tight text-white">
+                      Cuenta
+                    </h2>
+                    {isNativePlatform() && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-zinc-200">
+                        <Smartphone className="w-2.5 h-2.5" />
+                        APK
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-zinc-400 truncate">
                     {user
                       ? `${displayName} · ${user.email || "Sesión activa"}`
@@ -808,8 +843,9 @@ export default function AccountModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-10 h-10 rounded-full bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                className="w-10 h-10 rounded-full bg-white/8 hover:bg-white/16 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 title="Cerrar Cuenta (Esc)"
+                aria-label="Cerrar Cuenta"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -818,7 +854,7 @@ export default function AccountModal({
             {/* Responsive Body: Sidebar + Content Viewport */}
             <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
               {/* Left Sidebar (Desktop) / Horizontal Tabs (Mobile) */}
-              <aside className="lg:w-68 shrink-0 bg-[#0e071d] border-b lg:border-b-0 lg:border-r border-purple-500/15 p-3 sm:p-4 flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-y-auto custom-scrollbar">
+              <aside className="lg:w-68 shrink-0 bg-[#0a0a0c] border-b lg:border-b-0 lg:border-r border-white/10 p-2.5 sm:p-4 flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-y-auto custom-scrollbar">
                 {navItems.map((item) => {
                   const isActive = activeSection === item.id;
                   return (
@@ -827,10 +863,10 @@ export default function AccountModal({
                       type="button"
                       onClick={() => setActiveSection(item.id)}
                       className={cn(
-                        "flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        "flex items-center justify-between gap-2.5 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]",
                         isActive
-                          ? "bg-purple-600 text-white shadow-lg shadow-purple-950/50"
-                          : "text-zinc-300 hover:text-white hover:bg-white/5"
+                          ? "bg-white text-black shadow-lg shadow-black/40"
+                          : "text-zinc-300 hover:text-white hover:bg-white/8"
                       )}
                     >
                       <span className="flex items-center gap-2.5">
@@ -842,8 +878,8 @@ export default function AccountModal({
                           className={cn(
                             "text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md font-bold",
                             isActive
-                              ? "bg-black/25 text-white"
-                              : "bg-purple-600/20 text-purple-300"
+                              ? "bg-black/15 text-black"
+                              : "bg-white/12 text-zinc-200"
                           )}
                         >
                           {item.badge}
@@ -862,7 +898,7 @@ export default function AccountModal({
                       onClose();
                       navigate("/admin-portal-secure");
                     }}
-                    className="hidden lg:flex items-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold text-purple-300 hover:text-white bg-purple-950/40 hover:bg-purple-900/40 border border-purple-500/25 transition-colors cursor-pointer"
+                    className="hidden lg:flex items-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold text-white hover:bg-white/15 bg-white/8 border border-white/15 transition-colors cursor-pointer"
                   >
                     <Settings className="w-4 h-4 shrink-0" />
                     <span>Panel Administrador</span>
@@ -885,7 +921,7 @@ export default function AccountModal({
               </aside>
 
               {/* Main Section Viewport */}
-              <div className="flex-1 overflow-y-auto p-5 sm:p-8 space-y-8 custom-scrollbar bg-[#090414]">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-8 pb-safe space-y-6 sm:space-y-8 custom-scrollbar bg-[#050507]">
                 {/* SECTION 1: MI CUENTA */}
                 {activeSection === "overview" && (
                   <div className="space-y-8 max-w-4xl">
@@ -899,13 +935,13 @@ export default function AccountModal({
                     </div>
 
                     {!user ? (
-                      <div className="p-6 sm:p-8 rounded-2xl bg-[#120926] border border-purple-500/25 space-y-6">
+                      <div className="p-5 sm:p-8 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-6">
                         <div className="space-y-2">
                           <h4 className="text-lg font-black text-white">
                             Inicia sesión o vincula tu cuenta en StreamFlow · AuraCine
                           </h4>
-                          <p className="text-sm text-zinc-300 leading-relaxed max-w-xl">
-                            Conéctate con Google (compatible con navegador web y APK en celular, tablet o Android TV) o usa tu correo y contraseña.
+                          <p className="text-sm text-zinc-400 leading-relaxed max-w-xl">
+                            Conéctate con Google (web y APK) o usa tu correo y contraseña para usar Chat, Amigos, Favoritos y sincronización.
                           </p>
                         </div>
 
@@ -920,7 +956,7 @@ export default function AccountModal({
                             type="button"
                             onClick={handleGoogleSignIn}
                             disabled={isLoggingIn}
-                            className="inline-flex items-center gap-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-sm px-6 py-3 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-2.5 bg-white hover:bg-zinc-200 text-black font-bold text-sm px-6 py-3 rounded-xl transition-colors cursor-pointer disabled:opacity-50 min-h-[44px]"
                           >
                             {isLoggingIn ? (
                               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -940,7 +976,7 @@ export default function AccountModal({
                             <button
                               type="button"
                               onClick={() => setShowApkCodeBox((v) => !v)}
-                              className="px-4 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-purple-200 cursor-pointer"
+                              className="px-4 py-3 rounded-xl bg-white/8 hover:bg-white/14 border border-white/15 text-xs font-bold text-zinc-200 cursor-pointer min-h-[44px]"
                             >
                               {showApkCodeBox ? "Ocultar código TV" : "Tengo código de sesión (TV)"}
                             </button>
@@ -950,7 +986,7 @@ export default function AccountModal({
                         {showApkCodeBox && (
                           <form
                             onSubmit={handleApplyApkAuthCode}
-                            className="p-4 rounded-2xl bg-[#090414] border border-purple-500/30 space-y-3"
+                            className="p-4 rounded-2xl bg-black border border-white/15 space-y-3"
                           >
                             <p className="text-xs text-zinc-300">
                               Si iniciaste sesión con Google en el navegador externo y no regresó solo a la app, pega aquí el código que aparece en pantalla:
@@ -961,12 +997,12 @@ export default function AccountModal({
                                 value={apkAuthCode}
                                 onChange={(e) => setApkAuthCode(e.target.value)}
                                 placeholder="Pega aquí el código AC1:..."
-                                className="flex-1 bg-[#120926] border border-purple-500/30 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-purple-400"
+                                className="flex-1 bg-[#0c0c0f] border border-white/18 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-white/50"
                               />
                               <button
                                 type="submit"
                                 disabled={isLoggingIn || !apkAuthCode.trim()}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
+                                className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
                               >
                                 Aplicar Código
                               </button>
@@ -980,10 +1016,10 @@ export default function AccountModal({
                               type="button"
                               onClick={() => setAuthTab("signin")}
                               className={cn(
-                                "px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors",
+                                "px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors",
                                 authTab === "signin"
-                                  ? "bg-purple-600 text-white"
-                                  : "bg-white/5 text-zinc-400 hover:text-white"
+                                  ? "bg-white text-black"
+                                  : "bg-white/6 text-zinc-400 hover:text-white"
                               )}
                             >
                               Entrar con Correo
@@ -992,10 +1028,10 @@ export default function AccountModal({
                               type="button"
                               onClick={() => setAuthTab("signup")}
                               className={cn(
-                                "px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors",
+                                "px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors",
                                 authTab === "signup"
-                                  ? "bg-purple-600 text-white"
-                                  : "bg-white/5 text-zinc-400 hover:text-white"
+                                  ? "bg-white text-black"
+                                  : "bg-white/6 text-zinc-400 hover:text-white"
                               )}
                             >
                               Crear Cuenta Nueva
@@ -1010,7 +1046,7 @@ export default function AccountModal({
                                 onChange={(e) => setAuthName(e.target.value)}
                                 placeholder="Tu nombre o alias"
                                 maxLength={60}
-                                className="bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
+                                className="bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
                               />
                             )}
                             <input
@@ -1019,7 +1055,7 @@ export default function AccountModal({
                               onChange={(e) => setAuthEmail(e.target.value)}
                               placeholder="tu@correo.com"
                               required
-                              className="bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
+                              className="bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
                             />
                             <input
                               type="password"
@@ -1027,13 +1063,13 @@ export default function AccountModal({
                               onChange={(e) => setAuthPwd(e.target.value)}
                               placeholder="Contraseña (mín. 6 caracteres)"
                               required
-                              className="bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
+                              className="bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
                             />
                             <button
                               type="submit"
                               disabled={isLoggingIn}
                               className={cn(
-                                "bg-white/10 hover:bg-purple-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-purple-500/30 transition-colors cursor-pointer disabled:opacity-50",
+                                "bg-white/12 hover:bg-white hover:text-black text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-white/20 transition-colors cursor-pointer disabled:opacity-50",
                                 authTab === "signin" && "sm:col-span-1"
                               )}
                             >
@@ -1044,12 +1080,12 @@ export default function AccountModal({
                       </div>
                     ) : (
                       <>
-                        {/* Email + Unique User ID Details */}
+                        {/* Email + Unique Friend Code Details */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="p-5 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-2">
-                            <div className="flex items-center gap-2 text-xs font-bold text-purple-300">
+                          <div className="p-5 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-zinc-300">
                               <Mail className="w-4 h-4" />
-                              <span>Correo Electrónico</span>
+                              <span>Correo Electrónico (Privado)</span>
                             </div>
                             <p className="text-sm sm:text-base font-bold text-white break-all">
                               {user.email || "Sin correo registrado"}
@@ -1113,16 +1149,16 @@ export default function AccountModal({
                             )}
                           </div>
 
-                          <div className="p-5 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-2">
+                          <div className="p-5 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-2 text-xs font-bold text-purple-300">
+                              <span className="flex items-center gap-2 text-xs font-bold text-zinc-300">
                                 <Hash className="w-4 h-4" />
-                                <span>ID de Usuario</span>
+                                <span>Código de Amigo</span>
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleCopyId(shortUserId, "short")}
-                                className="text-xs font-bold text-purple-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                                className="text-xs font-bold text-zinc-200 hover:text-white flex items-center gap-1 cursor-pointer"
                               >
                                 {copiedIdType === "short" ? (
                                   <>
@@ -1132,7 +1168,7 @@ export default function AccountModal({
                                 ) : (
                                   <>
                                     <Copy className="w-3.5 h-3.5" />
-                                    <span>Copiar ID</span>
+                                    <span>Copiar</span>
                                   </>
                                 )}
                               </button>
@@ -1140,8 +1176,8 @@ export default function AccountModal({
                             <p className="text-base font-mono tabular-nums font-bold text-white">
                               {shortUserId}
                             </p>
-                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
-                              <span className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
+                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/8">
+                              <span className="text-[11px] font-mono tabular-nums text-zinc-500 truncate">
                                 UID: {user.uid}
                               </span>
                               <button
@@ -1158,11 +1194,11 @@ export default function AccountModal({
                         {/* Profile Photo & Display Name Editor */}
                         <form
                           onSubmit={handleSaveProfile}
-                          className="p-6 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-6"
+                          className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-6"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
                             <div className="relative w-20 h-20 shrink-0">
-                              <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-purple-500 bg-[#1a0d36] flex items-center justify-center">
+                              <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/50 bg-[#141418] flex items-center justify-center">
                                 {photoURL ? (
                                   <img
                                     src={photoURL}
@@ -1179,7 +1215,7 @@ export default function AccountModal({
                               <button
                                 type="button"
                                 onClick={() => fileInputRef.current?.click()}
-                                className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center border border-white/20 cursor-pointer"
+                                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center border border-black/40 cursor-pointer"
                                 title="Cambiar foto de perfil"
                               >
                                 <Camera className="w-3.5 h-3.5" />
@@ -1194,8 +1230,8 @@ export default function AccountModal({
                             </div>
 
                             <div className="flex-1 space-y-1.5">
-                              <label className="text-xs font-bold text-purple-300">
-                                Nombre visible en la cuenta
+                              <label className="text-xs font-bold text-zinc-300">
+                                Nombre visible en la cuenta y chat
                               </label>
                               <input
                                 type="text"
@@ -1203,7 +1239,7 @@ export default function AccountModal({
                                 onChange={(e) => setDisplayName(e.target.value)}
                                 maxLength={60}
                                 placeholder="Tu nombre o alias"
-                                className="w-full bg-[#090414] border border-purple-500/30 focus:border-purple-400 text-white text-sm rounded-xl px-4 py-2.5 outline-none"
+                                className="w-full bg-black border border-white/15 focus:border-white/50 text-white text-sm rounded-xl px-4 py-2.5 outline-none"
                               />
                             </div>
                           </div>
@@ -1221,7 +1257,7 @@ export default function AccountModal({
                             </div>
                           )}
 
-                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/5">
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/8">
                             <p className="text-xs text-zinc-400">
                               Cuenta creada:{" "}
                               <span className="font-mono tabular-nums text-zinc-300">
@@ -1234,7 +1270,7 @@ export default function AccountModal({
                             <button
                               type="submit"
                               disabled={isSavingProfile}
-                              className="bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                              className="bg-white hover:bg-zinc-200 text-black font-bold text-xs px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2 min-h-[42px]"
                             >
                               {isSavingProfile ? (
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -1255,7 +1291,7 @@ export default function AccountModal({
                                 onClose();
                                 navigate("/admin-portal-secure");
                               }}
-                              className="px-4 py-2.5 rounded-xl bg-purple-600/20 border border-purple-500/30 text-purple-200 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                              className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-xs font-bold flex items-center gap-2 cursor-pointer min-h-[44px]"
                             >
                               <Settings className="w-4 h-4" />
                               <span>Panel Administrador</span>
@@ -1267,7 +1303,7 @@ export default function AccountModal({
                               signOut(auth);
                               onClose();
                             }}
-                            className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-zinc-300 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                            className="px-4 py-2.5 rounded-xl bg-white/6 border border-white/12 text-zinc-300 text-xs font-bold flex items-center gap-2 cursor-pointer min-h-[44px]"
                           >
                             <LogOut className="w-4 h-4" />
                             <span>Cerrar Sesión</span>
@@ -1276,8 +1312,37 @@ export default function AccountModal({
                       </>
                     )}
 
+                    {/* Data Saver Card */}
+                    <div className="p-5 rounded-2xl bg-[#0c0c0f] border border-white/12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
+                          <Zap className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-white">
+                            Modo Ahorro de Datos · {dataSaver ? "Activo" : "Desactivado"}
+                          </h4>
+                          <p className="text-xs text-zinc-400">
+                            Optimiza el buffer de video y música para conexiones lentas o datos móviles.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={toggleDataSaver}
+                        className={cn(
+                          "px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 min-h-[42px]",
+                          dataSaver
+                            ? "bg-white text-black"
+                            : "bg-white/10 hover:bg-white/18 border border-white/15 text-white"
+                        )}
+                      >
+                        {dataSaver ? "Desactivar Ahorro" : "Activar Ahorro"}
+                      </button>
+                    </div>
+
                     {/* Categoría Adulto (+18) Control Card inside Mi Cuenta */}
-                    <div className="p-5 sm:p-6 rounded-2xl bg-[#140923] border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="flex items-start gap-3.5">
                         <div className="w-10 h-10 rounded-xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-300 shrink-0">
                           <ShieldAlert className="w-5 h-5" />
@@ -1299,7 +1364,7 @@ export default function AccountModal({
                           <button
                             type="button"
                             onClick={() => lockAdultMode()}
-                            className="px-4 py-2.5 rounded-xl bg-rose-600/25 hover:bg-rose-600 border border-rose-500/40 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                            className="px-4 py-2.5 rounded-xl bg-rose-600/25 hover:bg-rose-600 border border-rose-500/40 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors min-h-[42px]"
                           >
                             Desactivar +18
                           </button>
@@ -1307,7 +1372,7 @@ export default function AccountModal({
                           <button
                             type="button"
                             onClick={() => onRequestAdultUnlock?.()}
-                            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-rose-600 hover:from-purple-500 hover:to-rose-500 text-white text-xs font-black cursor-pointer transition-all"
+                            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer transition-all min-h-[42px]"
                           >
                             Activar Adulto (+18)
                           </button>
@@ -1320,10 +1385,10 @@ export default function AccountModal({
                       <button
                         type="button"
                         onClick={() => setActiveSection("favorites")}
-                        className="p-4 rounded-2xl bg-[#120926] hover:bg-[#180d33] border border-purple-500/20 text-left transition-colors cursor-pointer space-y-1.5"
+                        className="p-4 rounded-2xl bg-[#0c0c0f] hover:bg-[#141418] border border-white/12 text-left transition-colors cursor-pointer space-y-1.5"
                       >
                         <div className="flex items-center justify-between">
-                          <Heart className="w-4 h-4 text-purple-400" />
+                          <Heart className="w-4 h-4 text-zinc-200" />
                           <span className="font-mono tabular-nums text-sm font-bold text-white">
                             {favoriteIds.length}
                           </span>
@@ -1337,10 +1402,10 @@ export default function AccountModal({
                       <button
                         type="button"
                         onClick={() => setActiveSection("notifications")}
-                        className="p-4 rounded-2xl bg-[#120926] hover:bg-[#180d33] border border-purple-500/20 text-left transition-colors cursor-pointer space-y-1.5"
+                        className="p-4 rounded-2xl bg-[#0c0c0f] hover:bg-[#141418] border border-white/12 text-left transition-colors cursor-pointer space-y-1.5"
                       >
                         <div className="flex items-center justify-between">
-                          <Bell className="w-4 h-4 text-purple-400" />
+                          <Bell className="w-4 h-4 text-zinc-200" />
                           <span className="font-mono tabular-nums text-sm font-bold text-white">
                             {unreadCount}
                           </span>
@@ -1356,10 +1421,10 @@ export default function AccountModal({
                       <button
                         type="button"
                         onClick={() => setActiveSection("security")}
-                        className="p-4 rounded-2xl bg-[#120926] hover:bg-[#180d33] border border-purple-500/20 text-left transition-colors cursor-pointer space-y-1.5"
+                        className="p-4 rounded-2xl bg-[#0c0c0f] hover:bg-[#141418] border border-white/12 text-left transition-colors cursor-pointer space-y-1.5"
                       >
                         <div className="flex items-center justify-between">
-                          <Lock className="w-4 h-4 text-purple-400" />
+                          <Lock className="w-4 h-4 text-zinc-200" />
                         </div>
                         <p className="text-sm font-bold text-white">Seguridad</p>
                         <p className="text-xs text-zinc-400">
@@ -1373,7 +1438,7 @@ export default function AccountModal({
                 {/* SECTION 2: FAVORITOS (ONLY INSIDE CUENTA) */}
                 {activeSection === "favorites" && (
                   <div className="space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-purple-500/15 pb-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
                       <div>
                         <h3 className="text-xl sm:text-2xl font-black text-white">
                           Favoritos
@@ -1404,11 +1469,11 @@ export default function AccountModal({
                           value={favSearch}
                           onChange={(e) => setFavSearch(e.target.value)}
                           placeholder="Buscar en tus favoritos..."
-                          className="w-full bg-[#120926] border border-purple-500/25 rounded-xl py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-purple-400"
+                          className="w-full bg-[#0c0c0f] border border-white/15 rounded-xl py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/45"
                         />
                       </div>
 
-                      <div className="flex items-center gap-1.5 bg-[#120926] p-1 rounded-xl border border-purple-500/20 overflow-x-auto">
+                      <div className="flex items-center gap-1.5 bg-[#0c0c0f] p-1 rounded-xl border border-white/12 overflow-x-auto">
                         {[
                           { id: "all", label: "Todo" },
                           { id: "movie", label: "Películas" },
@@ -1422,7 +1487,7 @@ export default function AccountModal({
                             className={cn(
                               "px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors",
                               favTypeFilter === tab.id
-                                ? "bg-purple-600 text-white"
+                                ? "bg-white text-black"
                                 : "text-zinc-400 hover:text-white"
                             )}
                           >
@@ -1444,7 +1509,7 @@ export default function AccountModal({
                           return (
                             <div
                               key={item.id}
-                              className="flex gap-3.5 p-3 rounded-2xl bg-[#120926] border border-purple-500/20 hover:border-purple-400/50 transition-colors"
+                              className="flex gap-3.5 p-3 rounded-2xl bg-[#0c0c0f] border border-white/12 hover:border-white/30 transition-colors"
                             >
                               <div className="relative w-20 h-28 rounded-xl overflow-hidden shrink-0 bg-black">
                                 <img
@@ -1497,7 +1562,7 @@ export default function AccountModal({
                                         onOpenContent(item);
                                       }
                                     }}
-                                    className="flex-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                                    className="flex-1 bg-white hover:bg-zinc-200 text-black text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
                                   >
                                     {isLockedAdultFav ? (
                                       <>
@@ -1521,7 +1586,7 @@ export default function AccountModal({
                                     type="button"
                                     onClick={() => toggleMyList(item.id)}
                                     title="Quitar de Favoritos"
-                                    className="p-2 rounded-xl bg-white/5 hover:bg-red-950/40 text-zinc-300 hover:text-red-300 border border-white/10 cursor-pointer"
+                                    className="p-2 rounded-xl bg-white/6 hover:bg-red-950/40 text-zinc-300 hover:text-red-300 border border-white/10 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1532,8 +1597,8 @@ export default function AccountModal({
                         })}
                       </div>
                     ) : (
-                      <div className="text-center py-16 px-6 rounded-2xl bg-[#120926] border border-purple-500/15 space-y-3">
-                        <Heart className="w-10 h-10 text-purple-400/50 mx-auto" />
+                      <div className="text-center py-16 px-6 rounded-2xl bg-[#0c0c0f] border border-white/10 space-y-3">
+                        <Heart className="w-10 h-10 text-zinc-500 mx-auto" />
                         <p className="text-base font-bold text-white">
                           {favoriteIds.length === 0
                             ? "Aún no tienes títulos en Favoritos"
@@ -1550,13 +1615,13 @@ export default function AccountModal({
                 {/* SECTION 3: NOTIFICACIONES */}
                 {activeSection === "notifications" && (
                   <div className="space-y-6 max-w-4xl">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-purple-500/15 pb-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
                       <div>
                         <h3 className="text-xl sm:text-2xl font-black text-white">
                           Notificaciones
                         </h3>
                         <p className="text-sm text-zinc-400">
-                          Configura los permisos del navegador y consulta tus avisos de estrenos.
+                          Alertas de estrenos, música, chat y avisos del sistema en web y APK.
                         </p>
                       </div>
 
@@ -1568,7 +1633,7 @@ export default function AccountModal({
                             markAllNotificationsAsRead(ids);
                             setReadIds(getReadNotificationIds());
                           }}
-                          className="self-start sm:self-auto px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 text-purple-200 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                          className="self-start sm:self-auto px-4 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 text-white text-xs font-bold flex items-center gap-2 cursor-pointer"
                         >
                           <CheckCheck className="w-4 h-4" />
                           <span>Marcar todas como leídas</span>
@@ -1576,22 +1641,24 @@ export default function AccountModal({
                       )}
                     </div>
 
-                    {/* Browser Notification Permission Control Card */}
-                    <div className="p-5 sm:p-6 rounded-2xl bg-[#120926] border border-purple-500/25 space-y-4">
+                    {/* Browser / APK Notification Permission Control Card */}
+                    <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div className="flex items-start gap-3.5">
-                          <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0">
+                          <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                             <BellRing className="w-5 h-5" />
                           </div>
                           <div className="space-y-1">
                             <h4 className="text-sm font-bold text-white">
-                              Permiso de Notificaciones del Navegador
+                              {isNativePlatform()
+                                ? "Notificaciones nativas en la APK"
+                                : "Permiso de Notificaciones del Navegador"}
                             </h4>
                             <p className="text-xs text-zinc-400">
                               {browserPerm === "granted"
-                                ? "Permiso concedido. Tu navegador puede mostrar alertas de nuevos estrenos."
+                                ? "Permiso concedido. Recibirás alertas cuando se publiquen nuevos títulos o avisos."
                                 : browserPerm === "denied"
-                                ? "Permiso bloqueado. Actívalo manualmente en los permisos del sitio de tu navegador."
+                                ? "Permiso bloqueado. Actívalo manualmente en los ajustes del navegador o de Android."
                                 : browserPerm === "unsupported"
                                 ? "Tu navegador actual no soporta notificaciones nativas."
                                 : "Solicita autorización para recibir alertas instantáneas de AuraCine."}
@@ -1604,9 +1671,9 @@ export default function AccountModal({
                             <button
                               type="button"
                               onClick={handleRequestBrowserPermission}
-                              className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors"
+                              className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors"
                             >
-                              Solicitar Permiso
+                              Activar Alertas
                             </button>
                           )}
 
@@ -1616,11 +1683,11 @@ export default function AccountModal({
                                 type="button"
                                 onClick={() =>
                                   sendBrowserNotification(
-                                    "AuraCine · Prueba de notificación",
-                                    "Las notificaciones de escritorio funcionan correctamente."
+                                    "StreamFlow · Prueba de notificación",
+                                    "Las alertas de estrenos y avisos funcionan correctamente."
                                   )
                                 }
-                                className="bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer"
+                                className="bg-white/8 hover:bg-white/14 border border-white/15 text-zinc-200 text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer"
                               >
                                 Probar aviso
                               </button>
@@ -1631,7 +1698,7 @@ export default function AccountModal({
                                   "px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors border",
                                   notifsEnabled
                                     ? "bg-emerald-600/25 border-emerald-500/40 text-emerald-300"
-                                    : "bg-zinc-800 border-zinc-700 text-zinc-400"
+                                    : "bg-zinc-900 border-zinc-700 text-zinc-400"
                                 )}
                               >
                                 {notifsEnabled ? "Activadas" : "Pausadas"}
@@ -1641,8 +1708,41 @@ export default function AccountModal({
                         </div>
                       </div>
 
+                      {/* Category Notification Toggles */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-white/8">
+                        {(
+                          [
+                            { key: "releases", label: "Estrenos", icon: Play },
+                            { key: "music", label: "Música", icon: Music },
+                            { key: "chat", label: "Chat", icon: MessageCircle },
+                            { key: "announcements", label: "Avisos", icon: Megaphone },
+                          ] as const
+                        ).map(({ key, label, icon: Icon }) => {
+                          const enabled = notifPrefs[key] !== false;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => handleToggleNotifPref(key)}
+                              className={cn(
+                                "flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors",
+                                enabled
+                                  ? "bg-white text-black border-white"
+                                  : "bg-black/60 text-zinc-400 border-white/12 hover:text-white"
+                              )}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Icon className="w-3.5 h-3.5" />
+                                {label}
+                              </span>
+                              <span className="text-[10px]">{enabled ? "ON" : "OFF"}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
                       {notifFeedback && (
-                        <p className="text-xs text-purple-200 bg-purple-950/50 border border-purple-500/25 rounded-xl px-4 py-2.5">
+                        <p className="text-xs text-zinc-200 bg-white/8 border border-white/15 rounded-xl px-4 py-2.5">
                           {notifFeedback}
                         </p>
                       )}
@@ -1666,14 +1766,18 @@ export default function AccountModal({
                             className={cn(
                               "p-4 rounded-2xl border transition-colors flex items-start justify-between gap-4 cursor-pointer",
                               isRead
-                                ? "bg-[#0e071c] border-white/5 text-zinc-400"
-                                : "bg-[#150b2d] border-purple-500/30 text-white"
+                                ? "bg-[#09090b] border-white/8 text-zinc-400"
+                                : "bg-[#111114] border-white/25 text-white"
                             )}
                           >
                             <div className="flex items-start gap-3 min-w-0">
-                              <div className="w-9 h-9 rounded-xl bg-purple-600/20 text-purple-300 flex items-center justify-center shrink-0 mt-0.5">
+                              <div className="w-9 h-9 rounded-xl bg-white/10 text-white flex items-center justify-center shrink-0 mt-0.5">
                                 {notif.kind === "music" ? (
                                   <Music className="w-4 h-4" />
+                                ) : notif.kind === "chat" ? (
+                                  <MessageCircle className="w-4 h-4" />
+                                ) : notif.kind === "announcement" ? (
+                                  <Megaphone className="w-4 h-4" />
                                 ) : notif.kind === "account" ? (
                                   <Shield className="w-4 h-4" />
                                 ) : (
@@ -1686,7 +1790,7 @@ export default function AccountModal({
                                     {notif.title}
                                   </p>
                                   {!isRead && (
-                                    <span className="text-[11px] text-purple-300 font-bold shrink-0">
+                                    <span className="text-[11px] text-zinc-200 font-bold shrink-0">
                                       · Nuevo
                                     </span>
                                   )}
@@ -1720,14 +1824,14 @@ export default function AccountModal({
                     </div>
 
                     {!user ? (
-                      <div className="p-6 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-4">
+                      <div className="p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
                         <p className="text-sm text-zinc-300">
                           Inicia sesión para administrar tu cuenta de Google, contraseña o eliminar tu cuenta.
                         </p>
                         <button
                           type="button"
                           onClick={() => setActiveSection("overview")}
-                          className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-2"
+                          className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-2"
                         >
                           <LogIn className="w-4 h-4" />
                           <span>Ir a Iniciar Sesión</span>
@@ -1736,10 +1840,10 @@ export default function AccountModal({
                     ) : (
                       <>
                         {/* Vinculación de cuenta Google (Web + Android Mobile/Tablet/TV) */}
-                        <div className="p-6 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-4">
+                        <div className="p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                             <div className="flex items-start gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0">
+                              <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                                 <Link2 className="w-5 h-5" />
                               </div>
                               <div>
@@ -1759,7 +1863,7 @@ export default function AccountModal({
                                 type="button"
                                 onClick={handleLinkGoogleAccount}
                                 disabled={isLoggingIn}
-                                className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                                className="px-4 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
                               >
                                 {isLoggingIn ? "Vinculando..." : "Vincular con Google"}
                               </button>
@@ -1769,7 +1873,7 @@ export default function AccountModal({
                           {showApkCodeBox && !hasGoogleProvider && (
                             <form
                               onSubmit={handleApplyApkAuthCode}
-                              className="p-4 rounded-xl bg-[#090414] border border-purple-500/30 space-y-2.5"
+                              className="p-4 rounded-xl bg-black border border-white/15 space-y-2.5"
                             >
                               <p className="text-xs text-zinc-300">
                                 Pega aquí el código generado en el navegador si usas Android TV o no regresó automático:
@@ -1780,12 +1884,12 @@ export default function AccountModal({
                                   value={apkAuthCode}
                                   onChange={(e) => setApkAuthCode(e.target.value)}
                                   placeholder="Código AC1:..."
-                                  className="flex-1 bg-[#120926] border border-purple-500/30 rounded-xl px-3.5 py-2 text-xs font-mono text-white outline-none"
+                                  className="flex-1 bg-[#0c0c0f] border border-white/18 rounded-xl px-3.5 py-2 text-xs font-mono text-white outline-none"
                                 />
                                 <button
                                   type="submit"
                                   disabled={isLoggingIn || !apkAuthCode.trim()}
-                                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
+                                  className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
                                 >
                                   Completar Vínculo
                                 </button>
@@ -1808,7 +1912,7 @@ export default function AccountModal({
                         </div>
 
                         {/* Seguridad Categoría Adulto (+18) */}
-                        <div className="p-6 rounded-2xl bg-[#130820] border border-rose-500/30 space-y-5">
+                        <div className="p-6 rounded-2xl bg-[#0c0c0f] border border-rose-500/30 space-y-5">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                             <div className="flex items-start gap-3">
                               <div className="w-10 h-10 rounded-xl bg-rose-600/20 border border-rose-500/35 flex items-center justify-center text-rose-300 shrink-0">
@@ -1831,7 +1935,7 @@ export default function AccountModal({
                                 <button
                                   type="button"
                                   onClick={() => toggleAdultBlurCovers()}
-                                  className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-zinc-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                  className="px-3.5 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-zinc-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                                 >
                                   {adultState.blurCovers ? (
                                     <>
@@ -1857,7 +1961,7 @@ export default function AccountModal({
                               <button
                                 type="button"
                                 onClick={() => onRequestAdultUnlock?.()}
-                                className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-rose-600 text-white text-xs font-bold cursor-pointer shrink-0"
+                                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer shrink-0"
                               >
                                 Activar +18
                               </button>
@@ -1869,7 +1973,7 @@ export default function AccountModal({
                               onSubmit={handleChangeAdultPinSubmit}
                               className="pt-4 border-t border-white/10 space-y-3"
                             >
-                              <p className="text-xs font-bold text-purple-200">
+                              <p className="text-xs font-bold text-zinc-200">
                                 Cambiar PIN o contraseña exclusiva de +18
                               </p>
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1879,7 +1983,7 @@ export default function AccountModal({
                                   onChange={(e) => setAdultCurrentPin(e.target.value)}
                                   placeholder="PIN / clave +18 actual"
                                   required
-                                  className="bg-[#090414] border border-purple-500/25 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-purple-400"
+                                  className="bg-black border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-white/50"
                                 />
                                 <input
                                   type="password"
@@ -1887,11 +1991,11 @@ export default function AccountModal({
                                   onChange={(e) => setAdultNewPin(e.target.value)}
                                   placeholder="Nuevo PIN / clave (mín. 4)"
                                   required
-                                  className="bg-[#090414] border border-purple-500/25 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-purple-400"
+                                  className="bg-black border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-white/50"
                                 />
                                 <button
                                   type="submit"
-                                  className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-4 py-2 rounded-xl cursor-pointer"
+                                  className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2 rounded-xl cursor-pointer"
                                 >
                                   Guardar PIN +18
                                 </button>
@@ -1916,10 +2020,10 @@ export default function AccountModal({
                         {/* Cambiar Contraseña */}
                         <form
                           onSubmit={handleChangePassword}
-                          className="p-6 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-5"
+                          className="p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-5"
                         >
                           <div className="flex items-start gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0">
+                            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                               <Lock className="w-5 h-5" />
                             </div>
                             <div>
@@ -1946,7 +2050,7 @@ export default function AccountModal({
                                     value={currentPassword}
                                     onChange={(e) => setCurrentPassword(e.target.value)}
                                     placeholder="••••••••"
-                                    className="w-full bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 pr-10 text-sm text-white outline-none"
+                                    className="w-full bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 pr-10 text-sm text-white outline-none"
                                   />
                                   <button
                                     type="button"
@@ -1974,7 +2078,7 @@ export default function AccountModal({
                                     value={newPassword}
                                     onChange={(e) => setNewPassword(e.target.value)}
                                     placeholder="Mínimo 6 caracteres"
-                                    className="w-full bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 pr-10 text-sm text-white outline-none"
+                                    className="w-full bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 pr-10 text-sm text-white outline-none"
                                   />
                                   <button
                                     type="button"
@@ -1999,7 +2103,7 @@ export default function AccountModal({
                                   value={confirmPassword}
                                   onChange={(e) => setConfirmPassword(e.target.value)}
                                   placeholder="Repite la contraseña"
-                                  className="w-full bg-[#090414] border border-purple-500/25 focus:border-purple-400 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
+                                  className="w-full bg-black border border-white/15 focus:border-white/50 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
                                 />
                               </div>
                             </div>
@@ -2022,7 +2126,7 @@ export default function AccountModal({
                             <button
                               type="submit"
                               disabled={isUpdatingPassword}
-                              className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                              className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
                             >
                               {isUpdatingPassword ? (
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -2035,7 +2139,7 @@ export default function AccountModal({
                         </form>
 
                         {/* Eliminar Cuenta */}
-                        <div className="p-6 rounded-2xl bg-[#1a0912] border border-red-500/30 space-y-4">
+                        <div className="p-6 rounded-2xl bg-[#11080a] border border-red-500/30 space-y-4">
                           <div className="flex items-start gap-3">
                             <div className="w-10 h-10 rounded-xl bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
                               <AlertTriangle className="w-5 h-5" />
@@ -2045,7 +2149,7 @@ export default function AccountModal({
                                 Eliminar Cuenta
                               </h4>
                               <p className="text-xs text-zinc-300 leading-relaxed">
-                                Esta acción es irreversible. Se borrará tu perfil privado, tu historial sincronizado, tus favoritos en la nube y tu cuenta de acceso en AuraCine.
+                                Esta acción es irreversible. Se borrará tu perfil, tu perfil social público, tu historial sincronizado, tus favoritos en la nube y tu cuenta de acceso.
                               </p>
                             </div>
                           </div>
@@ -2060,7 +2164,7 @@ export default function AccountModal({
                               <span>Eliminar mi cuenta</span>
                             </button>
                           ) : (
-                            <div className="p-4 rounded-xl bg-black/40 border border-red-500/30 space-y-4">
+                            <div className="p-4 rounded-xl bg-black/50 border border-red-500/30 space-y-4">
                               <div className="space-y-1.5">
                                 <label className="text-xs font-bold text-red-200">
                                   Para confirmar, escribe <span className="font-mono">ELIMINAR</span>
@@ -2070,7 +2174,7 @@ export default function AccountModal({
                                   value={deleteConfirmText}
                                   onChange={(e) => setDeleteConfirmText(e.target.value)}
                                   placeholder="ELIMINAR"
-                                  className="w-full bg-[#090414] border border-red-500/35 rounded-xl px-4 py-2.5 text-sm text-white font-mono outline-none"
+                                  className="w-full bg-black border border-red-500/35 rounded-xl px-4 py-2.5 text-sm text-white font-mono outline-none"
                                 />
                               </div>
 
@@ -2084,7 +2188,7 @@ export default function AccountModal({
                                     value={deletePassword}
                                     onChange={(e) => setDeletePassword(e.target.value)}
                                     placeholder="••••••••"
-                                    className="w-full bg-[#090414] border border-red-500/25 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
+                                    className="w-full bg-black border border-red-500/25 rounded-xl px-4 py-2.5 text-sm text-white outline-none"
                                   />
                                 </div>
                               )}
@@ -2116,7 +2220,7 @@ export default function AccountModal({
                                     setDeleteConfirmText("");
                                     setDeleteError(null);
                                   }}
-                                  className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-bold cursor-pointer"
+                                  className="px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/14 text-zinc-300 text-xs font-bold cursor-pointer"
                                 >
                                   Cancelar
                                 </button>
@@ -2141,12 +2245,12 @@ export default function AccountModal({
                       </p>
                     </div>
 
-                    <div className="p-6 rounded-2xl bg-[#120926] border border-purple-500/20 space-y-4">
+                    <div className="p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
                       <h4 className="text-sm font-bold text-white">
                         Historial de Reproducción Local
                       </h4>
                       <p className="text-xs text-zinc-400 leading-relaxed">
-                        AuraCine guarda tu progreso de reproducción para que continúes exactamente donde lo dejaste. Puedes borrar el historial local de este navegador cuando quieras.
+                        AuraCine guarda tu progreso de reproducción para que continúes exactamente donde lo dejaste desde el reproductor. Puedes borrar el historial local cuando quieras.
                       </p>
                       <div className="flex items-center gap-3">
                         <button
@@ -2155,7 +2259,7 @@ export default function AccountModal({
                             localStorage.removeItem("auracine_playback_progress");
                             setHistoryCleared(true);
                           }}
-                          className="bg-white/5 hover:bg-white/10 border border-white/15 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
+                          className="bg-white/8 hover:bg-white/15 border border-white/15 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
                         >
                           Limpiar historial de reproducción
                         </button>
@@ -2174,9 +2278,9 @@ export default function AccountModal({
                           onClose();
                           onOpenLegal("privacy");
                         }}
-                        className="p-5 rounded-2xl bg-[#120926] hover:bg-[#180d33] border border-purple-500/20 text-left space-y-1.5 cursor-pointer transition-colors"
+                        className="p-5 rounded-2xl bg-[#0c0c0f] hover:bg-[#141418] border border-white/12 text-left space-y-1.5 cursor-pointer transition-colors"
                       >
-                        <Shield className="w-5 h-5 text-purple-400" />
+                        <Shield className="w-5 h-5 text-white" />
                         <p className="text-sm font-bold text-white">Política de Privacidad</p>
                         <p className="text-xs text-zinc-400">
                           Cómo protegemos tu cuenta, correo, ID y enlaces multimedia.
@@ -2189,9 +2293,9 @@ export default function AccountModal({
                           onClose();
                           onOpenLegal("terms");
                         }}
-                        className="p-5 rounded-2xl bg-[#120926] hover:bg-[#180d33] border border-purple-500/20 text-left space-y-1.5 cursor-pointer transition-colors"
+                        className="p-5 rounded-2xl bg-[#0c0c0f] hover:bg-[#141418] border border-white/12 text-left space-y-1.5 cursor-pointer transition-colors"
                       >
-                        <FileText className="w-5 h-5 text-purple-400" />
+                        <FileText className="w-5 h-5 text-white" />
                         <p className="text-sm font-bold text-white">Términos y Condiciones</p>
                         <p className="text-xs text-zinc-400">
                           Reglas de uso de la plataforma y reproducción responsable.

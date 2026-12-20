@@ -92,6 +92,8 @@ export interface NotificationPrefs {
   releases: boolean;
   music: boolean;
   account: boolean;
+  chat?: boolean;
+  announcements?: boolean;
 }
 
 export interface CoverSearchResult {
@@ -104,3 +106,72 @@ export interface CoverSearchResult {
   aspect?: "portrait" | "square" | "landscape";
 }
 
+export interface PublicProfile {
+  uid: string;
+  displayName: string;
+  searchName: string;
+  photoURL?: string;
+  friendCode: string;
+  lastActiveAt?: any;
+  updatedAt?: any;
+}
+
+export interface FriendRequest {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  fromName: string;
+  fromPhotoURL?: string;
+  fromFriendCode?: string;
+  toName?: string;
+  toPhotoURL?: string;
+  status: "pending" | "accepted" | "declined";
+  createdAt: any;
+  updatedAt?: any;
+}
+
+export interface Friendship {
+  id: string;
+  participants: string[];
+  blockedBy?: string | null;
+  createdAt: any;
+  updatedAt?: any;
+}
+
+export interface SharedContentSnapshot {
+  id: string;
+  title: string;
+  type: ContentType;
+  category: string;
+  posterUrl?: string;
+}
+
+export interface ChatThread {
+  id: string;
+  participants: string[];
+  lastMessageText: string;
+  lastSenderId: string;
+  lastMessageAt: any;
+  unreadBy?: Record<string, number>;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  kind: "text" | "share_content";
+  text: string;
+  sharedContent?: SharedContentSnapshot;
+  reactions?: Record<string, string>;
+  createdAt: any;
+}
+
+export interface AppAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  kind: "release" | "music" | "announcement";
+  contentId?: string;
+  posterUrl?: string;
+  createdBy?: string;
+  createdAt: any;
+}

@@ -11,11 +11,12 @@
   --aura-bg: #000000;
   --aura-surface: #0a0a0c;
   --aura-elevated: #111114;
-  --aura-border: rgba(255, 255, 255, 0.1);
+  --aura-border: rgba(255, 255, 255, 0.11);
   --aura-text: #ffffff;
   --aura-silver: #a1a1aa;
-  --aura-accent: #9333ea;
-  --aura-glow: #a855f7;
+  --aura-silver-bright: #e4e4e7;
+  --aura-accent: #ffffff;
+  --aura-glow: rgba(255, 255, 255, 0.28);
 }
 
 html,
@@ -46,16 +47,16 @@ h1, h2, h3, h4, .font-display {
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.2);
   border-radius: 9999px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 85, 247, 0.65);
+  background: rgba(255, 255, 255, 0.48);
 }
 
 /* Hide scrollbars on horizontal rails while staying scrollable */
@@ -68,15 +69,15 @@ h1, h2, h3, h4, .font-display {
   display: none;
 }
 
-/* TV D-Pad & Keyboard Navigation Focus (High contrast on Pure Black) */
+/* TV D-Pad & Keyboard Navigation Focus (High contrast White/Silver on Pure Black) */
 :focus-visible {
   outline: 2.5px solid #ffffff;
   outline-offset: 3px;
   border-radius: 10px;
-  box-shadow: 0 0 0 5px rgba(168, 85, 247, 0.55);
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.26);
 }
 
-/* Range Input Reset (White/Silver with Purple glow) */
+/* Range Input Reset (Pure White & Silver) */
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
@@ -90,19 +91,19 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   background: #ffffff;
   cursor: pointer;
-  border: 2px solid #9333ea;
-  box-shadow: 0 0 12px rgba(168, 85, 247, 0.65);
+  border: 2px solid #000000;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
+  transform: scale(1.2);
 }
 
-/* Compositor-only Music Equalizer Animation */
+/* Smooth Music Equalizer Bars (GPU transform only) */
 @keyframes eqBounce {
   0%, 100% {
-    transform: scaleY(0.26);
+    transform: scaleY(0.22);
   }
   50% {
     transform: scaleY(1);
@@ -111,7 +112,37 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .animate-eq-bar {
   transform-origin: bottom;
-  animation: eqBounce 0.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: eqBounce 0.85s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Vinyl slow spin animation */
+@keyframes vinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vinyl-spin {
+  animation: vinylSpin 14s linear infinite;
+}
+
+/* Soft floating pulse for hero play halo */
+@keyframes softPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.12;
+  }
+}
+
+.animate-soft-pulse {
+  animation: softPulse 2.8s ease-in-out infinite;
 }
 
 /* Skeleton shimmer on pure black */
@@ -127,7 +158,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .aura-shimmer {
   position: relative;
   overflow: hidden;
-  background-color: #0d0d10;
+  background-color: #0c0c0f;
 }
 
 .aura-shimmer::after {
@@ -137,16 +168,43 @@ input[type="range"]::-webkit-slider-thumb:hover {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.06) 50%,
+    rgba(255, 255, 255, 0.08) 50%,
     transparent 100%
   );
-  animation: auraShimmer 1.6s ease-in-out infinite;
+  animation: auraShimmer 1.5s ease-in-out infinite;
 }
 
-/* Subtle selection tint */
+/* Tactile silver selection tint */
 ::selection {
-  background: rgba(147, 51, 234, 0.45);
+  background: rgba(255, 255, 255, 0.24);
   color: #ffffff;
+}
+
+/* Click ripple ring for upgraded custom cursor */
+@keyframes cursorRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.cursor-ripple {
+  animation: cursorRipple 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Safe mobile bottom nav spacing helper */
+.pb-mobile-nav {
+  padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  .pb-mobile-nav {
+    padding-bottom: 3rem;
+  }
 }
 
 /* Automatic Custom Cursor (strictly desktop fine-pointer only; never on touch/APK/TV) */

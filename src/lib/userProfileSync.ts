@@ -10,7 +10,10 @@ export interface CloudUserProfile {
     releases?: boolean;
     music?: boolean;
     account?: boolean;
+    chat?: boolean;
+    announcements?: boolean;
   };
+  friendCode?: string;
   readNotificationIds?: string[];
   dismissedNotificationIds?: string[];
   dataSaverEnabled?: boolean;

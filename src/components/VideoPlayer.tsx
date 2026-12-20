@@ -23,10 +23,10 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import Hls from "hls.js";
-import { formatTime } from "@/src/lib/utils";
+import { formatTime, parseImageUrl } from "@/src/lib/utils";
 import { resolveSecureMediaSource, ResolvedMediaSource } from "@/src/lib/mediaSecurity";
 import { useNetworkQuality } from "@/src/hooks/useNetworkQuality";
-import { Server } from "@/src/types";
+import { ContentItem, Server, UserProgress } from "@/src/types";
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -38,6 +38,11 @@ interface HlsQualityLevel {
   height: number;
 }
 
+interface ContinueWatchingEntry {
+  item: ContentItem;
+  progress: UserProgress;
+}
+
 interface VideoPlayerProps {
   servers: Server[];
   onProgress?: (time: number, duration?: number) => void;
@@ -45,6 +50,10 @@ interface VideoPlayerProps {
   title?: string;
   nextEpisodeTitle?: string;
   onNextEpisode?: () => void;
+  continueWatchingItems?: ContinueWatchingEntry[];
+  activeContentId?: string;
+  onResumeItem?: (item: ContentItem) => void;
+  onDismissContinueItem?: (contentId: string) => void;
 }
 
 export default function VideoPlayer({
@@ -54,6 +63,10 @@ export default function VideoPlayer({
   title,
   nextEpisodeTitle,
   onNextEpisode,
+  continueWatchingItems = [],
+  activeContentId,
+  onResumeItem,
+  onDismissContinueItem,
 }: VideoPlayerProps) {
   const { online, isSlowConnection, dataSaver, toggleDataSaver } = useNetworkQuality();
 
@@ -81,6 +94,7 @@ export default function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [showServerMenu, setShowServerMenu] = useState(false);
+  const [showContinueDrawer, setShowContinueDrawer] = useState(false);
 
   // HLS Quality Levels
   const [hlsLevels, setHlsLevels] = useState<HlsQualityLevel[]>([]);
@@ -768,12 +782,12 @@ export default function VideoPlayer({
     <div
       ref={containerRef}
       data-player-surface="true"
-      className="relative group bg-black aspect-video rounded-2xl overflow-hidden shadow-2xl select-none border border-white/10 focus-within:ring-2 focus-within:ring-purple-500 outline-none"
+      className="relative group bg-black aspect-video rounded-2xl overflow-hidden shadow-2xl select-none border border-white/12 focus-within:ring-2 focus-within:ring-white/40 outline-none"
       onMouseMove={handleMouseMove}
       onTouchStart={handleMouseMove}
       onContextMenu={(e) => e.preventDefault()}
       onMouseLeave={() => {
-        if (isPlaying && !isEmbed && !isScrubbing) setShowControls(false);
+        if (isPlaying && !isEmbed && !isScrubbing && !showContinueDrawer) setShowControls(false);
         setShowServerMenu(false);
         setShowSpeedMenu(false);
         setShowQualityMenu(false);
@@ -783,7 +797,7 @@ export default function VideoPlayer({
       {/* Loading Token State */}
       {isResolving ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black gap-3 z-20">
-          <RefreshCw className="w-8 h-8 text-purple-400 animate-spin" />
+          <RefreshCw className="w-8 h-8 text-white animate-spin" />
           <span className="text-xs font-semibold text-zinc-400">
             Preparando transmisión segura...
           </span>
@@ -900,10 +914,10 @@ export default function VideoPlayer({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="absolute top-14 left-4 right-4 sm:right-auto sm:max-w-sm z-30 bg-[#0a0a0c]/95 border border-purple-500/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-[11px] backdrop-blur-xl"
+            className="absolute top-14 left-4 right-4 sm:right-auto sm:max-w-sm z-30 bg-[#0a0a0c]/95 border border-white/25 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-[11px] backdrop-blur-xl"
           >
             <span className="text-zinc-200 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              <Zap className="w-3.5 h-3.5 text-white shrink-0" />
               Red lenta detectada. ¿Activar ahorro?
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -941,7 +955,7 @@ export default function VideoPlayer({
                 {bufferState === "offline" ? (
                   <WifiOff className="w-5 h-5 text-red-400 shrink-0" />
                 ) : (
-                  <RefreshCw className="w-5 h-5 text-purple-400 animate-spin shrink-0" />
+                  <RefreshCw className="w-5 h-5 text-white animate-spin shrink-0" />
                 )}
                 <span className="text-sm font-extrabold text-white">
                   {retryCountdown !== null
@@ -982,7 +996,7 @@ export default function VideoPlayer({
                           e.stopPropagation();
                           toggleDataSaver();
                         }}
-                        className="px-3.5 py-2 rounded-xl bg-purple-600/25 border border-purple-500/45 text-purple-100 text-xs font-bold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-white/15 border border-white/30 text-white text-xs font-bold cursor-pointer hover:bg-white/25"
                       >
                         Modo Ahorro
                       </button>
@@ -1017,7 +1031,7 @@ export default function VideoPlayer({
             className="absolute bottom-20 right-4 sm:right-6 z-30 bg-[#0a0a0c]/95 border border-white/15 rounded-2xl p-4 shadow-2xl backdrop-blur-xl max-w-xs space-y-3"
           >
             <div className="space-y-0.5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-purple-300">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">
                 Siguiente episodio en {nextCountdown}s
               </p>
               <p className="text-xs font-bold text-white line-clamp-1">{nextEpisodeTitle}</p>
@@ -1061,7 +1075,7 @@ export default function VideoPlayer({
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-white/8 border border-white/12 flex items-center justify-center text-purple-300 shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                   <History className="w-4 h-4" />
                 </div>
                 <div>
@@ -1122,7 +1136,7 @@ export default function VideoPlayer({
           {!online ? (
             <WifiOff className="w-11 h-11 text-red-400" />
           ) : (
-            <AlertCircle className="w-11 h-11 text-purple-400" />
+            <AlertCircle className="w-11 h-11 text-zinc-200" />
           )}
           <div className="space-y-1">
             <h3 className="text-base font-bold text-white">
@@ -1159,20 +1173,41 @@ export default function VideoPlayer({
 
       {/* Floating Top Bar */}
       <div
-        className={`absolute top-0 left-0 right-0 p-3.5 sm:p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-opacity duration-300 z-30 ${
-          showControls || showServerMenu || !isPlaying
+        className={`absolute top-0 left-0 right-0 p-3 sm:p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-opacity duration-300 z-30 ${
+          showControls || showServerMenu || showContinueDrawer || !isPlaying
             ? "opacity-100"
             : "opacity-0 pointer-events-none"
         }`}
       >
         <div className="flex items-center gap-2 min-w-0 pr-2">
-          <ShieldCheck className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+          <ShieldCheck className="w-3.5 h-3.5 text-zinc-200 shrink-0" />
           <span className="font-bold text-xs md:text-sm text-white truncate drop-shadow-md">
             {title || "Reproductor"}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {continueWatchingItems.length > 0 && onResumeItem && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowContinueDrawer((prev) => !prev);
+                setShowServerMenu(false);
+              }}
+              className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
+                showContinueDrawer
+                  ? "bg-white border-white text-black"
+                  : "bg-black/75 border-white/18 text-zinc-200 hover:text-white hover:border-white/35"
+              }`}
+              title="Continuar viendo"
+            >
+              <History className="w-3 h-3" />
+              <span className="hidden sm:inline">Continuar</span>
+              <span className="text-[10px] font-mono opacity-80">{continueWatchingItems.length}</span>
+            </button>
+          )}
+
           {!isEmbed && (
             <button
               type="button"
@@ -1182,12 +1217,12 @@ export default function VideoPlayer({
               }}
               className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
                 dataSaver
-                  ? "bg-purple-600/35 border-purple-400 text-white"
+                  ? "bg-white border-white text-black"
                   : "bg-black/75 border-white/15 text-zinc-300 hover:text-white"
               }`}
               title="Optimizar buffer y calidad para redes lentas"
             >
-              <Zap className={`w-3 h-3 ${dataSaver ? "text-purple-200 fill-current" : "text-zinc-400"}`} />
+              <Zap className={`w-3 h-3 ${dataSaver ? "text-black fill-current" : "text-zinc-400"}`} />
               <span className="hidden sm:inline">{dataSaver ? "Ahorro ON" : "Ahorro"}</span>
             </button>
           )}
@@ -1199,11 +1234,12 @@ export default function VideoPlayer({
                 onClick={(e) => {
                   e.stopPropagation();
                   setShowServerMenu(!showServerMenu);
+                  setShowContinueDrawer(false);
                 }}
                 className="flex items-center gap-1.5 bg-black/75 hover:bg-black/90 text-white text-[11px] font-bold px-3 py-1.5 rounded-full border border-white/15 backdrop-blur-md cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5 text-purple-400" />
-                <span className="max-w-[110px] truncate">
+                <Settings className="w-3.5 h-3.5 text-zinc-200" />
+                <span className="max-w-[100px] truncate">
                   {currentServer.name || `Servidor ${currentServerIndex + 1}`}
                 </span>
               </button>
@@ -1232,7 +1268,7 @@ export default function VideoPlayer({
                           }}
                           className={`w-full text-left px-3.5 py-2.5 text-xs font-bold transition-colors flex items-center justify-between hover:bg-white/10 cursor-pointer ${
                             currentServerIndex === idx
-                              ? "text-white bg-purple-600/20"
+                              ? "text-white bg-white/12"
                               : "text-zinc-300"
                           }`}
                         >
@@ -1240,7 +1276,7 @@ export default function VideoPlayer({
                             {server.name || `Servidor ${idx + 1}`}
                           </span>
                           {currentServerIndex === idx && (
-                            <span className="w-1.5 h-1.5 bg-purple-400 rounded-full" />
+                            <span className="w-1.5 h-1.5 bg-white rounded-full" />
                           )}
                         </button>
                       ))}
@@ -1252,6 +1288,102 @@ export default function VideoPlayer({
           )}
         </div>
       </div>
+
+      {/* In-Player Continue Watching Drawer */}
+      <AnimatePresence>
+        {showContinueDrawer && continueWatchingItems.length > 0 && onResumeItem && (
+          <motion.div
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-12 right-2 bottom-14 sm:top-14 sm:right-3 sm:bottom-16 w-[280px] sm:w-[320px] max-w-[calc(100%-1rem)] z-40 bg-[#070709]/96 border border-white/16 rounded-2xl shadow-2xl backdrop-blur-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History className="w-3.5 h-3.5 text-white" />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-white">
+                  Continuar viendo
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowContinueDrawer(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Cerrar continuar viendo"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1.5">
+              {continueWatchingItems.map(({ item: cwItem, progress }) => {
+                const isCurrent = activeContentId === cwItem.id;
+                const dur = progress.duration || 0;
+                const pct = dur > 0 ? Math.min(100, Math.round((progress.lastTime / dur) * 100)) : 0;
+                const thumb = parseImageUrl(cwItem.posterUrl);
+                return (
+                  <div
+                    key={cwItem.id}
+                    className={`group/cw flex items-center gap-2.5 p-2 rounded-xl border transition-colors ${
+                      isCurrent
+                        ? "bg-white/12 border-white/30"
+                        : "bg-black/60 border-white/8 hover:bg-white/8 hover:border-white/20"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowContinueDrawer(false);
+                        onResumeItem(cwItem);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="relative w-14 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt=""
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Play className="w-3.5 h-3.5 text-zinc-500" />
+                          </div>
+                        )}
+                        <div className="absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
+                          <div className="h-full bg-white" style={{ width: `${Math.max(8, pct)}%` }} />
+                        </div>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-white truncate">{cwItem.title}</p>
+                        <p className="text-[10px] text-zinc-400 font-mono truncate">
+                          {progress.lastEpisode ? `Ep. ${progress.lastEpisode} · ` : ""}
+                          {formatTime(progress.lastTime)}
+                          {isCurrent ? " · Actual" : ""}
+                        </p>
+                      </div>
+                    </button>
+                    {onDismissContinueItem && (
+                      <button
+                        type="button"
+                        onClick={() => onDismissContinueItem(cwItem.id)}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                        title="Quitar de continuar viendo"
+                        aria-label={`Quitar ${cwItem.title}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Center Play Button */}
       <AnimatePresence>
@@ -1272,7 +1404,7 @@ export default function VideoPlayer({
             >
               <button
                 type="button"
-                className="bg-white hover:bg-zinc-200 p-5 rounded-full ring-2 ring-purple-500/60 shadow-2xl transition-transform active:scale-90 hover:scale-105 cursor-pointer"
+                className="bg-white hover:bg-zinc-200 p-5 rounded-full ring-2 ring-white/45 shadow-2xl transition-transform active:scale-90 hover:scale-105 cursor-pointer"
                 onClick={(e) => {
                   e.stopPropagation();
                   togglePlay();
@@ -1308,7 +1440,7 @@ export default function VideoPlayer({
                 />
               </div>
               <div
-                className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-white to-purple-400 pointer-events-none"
+                className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-zinc-300 to-white pointer-events-none"
                 style={{ width: `${playedPercent}%` }}
               />
               <input
@@ -1339,7 +1471,7 @@ export default function VideoPlayer({
               <button
                 type="button"
                 onClick={togglePlay}
-                className="text-white hover:text-purple-300 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                className="text-white hover:text-zinc-200 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
                 title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
               >
                 {isPlaying ? (
@@ -1371,7 +1503,7 @@ export default function VideoPlayer({
                 <button
                   type="button"
                   onClick={toggleMute}
-                  className="text-white hover:text-purple-300 p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                  className="text-white hover:text-zinc-200 p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
                   title={isMuted ? "Activar sonido" : "Silenciar"}
                 >
                   {isMuted || volume === 0 ? (
@@ -1406,7 +1538,7 @@ export default function VideoPlayer({
                     className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
                     title="Calidad de video"
                   >
-                    <SlidersHorizontal className="w-3 h-3 text-purple-400" />
+                    <SlidersHorizontal className="w-3 h-3 text-zinc-200" />
                     <span>
                       {selectedQuality === -1
                         ? "Auto"
@@ -1459,7 +1591,7 @@ export default function VideoPlayer({
                   }}
                   className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
                 >
-                  <Gauge className="w-3 h-3 text-purple-400" />
+                  <Gauge className="w-3 h-3 text-zinc-200" />
                   <span>{playbackSpeed}x</span>
                 </button>
 
@@ -1498,7 +1630,7 @@ export default function VideoPlayer({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="text-white hover:text-purple-300 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                className="text-white hover:text-zinc-200 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
                 title="Pantalla Completa"
               >
                 {isFullscreen ? (

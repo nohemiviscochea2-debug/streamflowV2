@@ -64,7 +64,7 @@ export default function KeyboardShortcutsModal({
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Keyboard className="w-4 h-4 text-purple-400" />
+                <Keyboard className="w-4 h-4 text-white" />
                 <h2 className="text-base font-black text-white">Atajos de teclado</h2>
               </div>
               <button

@@ -51,15 +51,18 @@ service cloud.firestore {
 
     function isValidNotificationPrefs(prefs) {
       return prefs is map
-        && prefs.keys().hasOnly(['releases', 'music', 'account'])
+        && prefs.keys().hasOnly(['releases', 'music', 'account', 'chat', 'announcements'])
         && (!('releases' in prefs) || prefs.releases is bool)
         && (!('music' in prefs) || prefs.music is bool)
-        && (!('account' in prefs) || prefs.account is bool);
+        && (!('account' in prefs) || prefs.account is bool)
+        && (!('chat' in prefs) || prefs.chat is bool)
+        && (!('announcements' in prefs) || prefs.announcements is bool);
     }
 
     function isValidUserProfile(data) {
       return (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60))
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('friendCode' in data) || (data.friendCode is string && data.friendCode.size() <= 24))
         && (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 300 && (data.favoriteIds.size() == 0 || data.favoriteIds[0] is string)))
         && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
         && (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs))
@@ -70,6 +73,15 @@ service cloud.firestore {
         && (!('adultAgeVerified' in data) || data.adultAgeVerified is bool)
         && (!('adultBirthYear' in data) || (data.adultBirthYear is number && data.adultBirthYear >= 1900 && data.adultBirthYear <= 2020))
         && (!('adultPinHash' in data) || (data.adultPinHash is string && data.adultPinHash.size() <= 160))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.searchName is string && data.searchName.size() >= 1 && data.searchName.size() <= 60
+        && data.friendCode is string && data.friendCode.size() >= 3 && data.friendCode.size() <= 24
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('lastActiveAt' in data) || data.lastActiveAt == request.time)
         && data.updatedAt == request.time;
     }
 
@@ -89,6 +101,23 @@ service cloud.firestore {
         && (!('completed' in data) || data.completed is bool)
         && (!('lastEpisode' in data) || (data.lastEpisode is number && data.lastEpisode >= 0))
         && data.updatedAt == request.time;
+    }
+
+    function isValidPairParticipants(participants) {
+      return participants is list
+        && participants.size() == 2
+        && participants[0] is string && participants[1] is string
+        && participants[0] != participants[1];
+    }
+
+    function isValidSharedContent(sc) {
+      return sc is map
+        && sc.keys().hasOnly(['id', 'title', 'type', 'category', 'posterUrl'])
+        && sc.id is string && sc.id.size() >= 1 && sc.id.size() <= 128
+        && sc.title is string && sc.title.size() >= 1 && sc.title.size() <= 200
+        && sc.type in ['movie', 'series', 'music']
+        && sc.category is string && sc.category.size() <= 80
+        && (!('posterUrl' in sc) || (sc.posterUrl is string && sc.posterUrl.size() <= 2000));
     }
 
     // Public catalog: readable by visitors; strictly writable only by verified admins
@@ -112,6 +141,22 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(contentId);
     }
 
+    // Global announcements & published release feed for Web and APK
+    match /announcements/{announcementId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidId(announcementId)
+        && request.resource.data.keys().hasAll(['title', 'body', 'kind', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['title', 'body', 'kind', 'contentId', 'posterUrl', 'createdBy', 'createdAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 160
+        && request.resource.data.body is string && request.resource.data.body.size() >= 1 && request.resource.data.body.size() <= 500
+        && request.resource.data.kind in ['release', 'music', 'announcement']
+        && (!('contentId' in request.resource.data) || (request.resource.data.contentId is string && request.resource.data.contentId.size() <= 128))
+        && (!('posterUrl' in request.resource.data) || (request.resource.data.posterUrl is string && request.resource.data.posterUrl.size() <= 2000))
+        && (!('createdBy' in request.resource.data) || (request.resource.data.createdBy is string && request.resource.data.createdBy.size() <= 150))
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
     // Private user profiles: strictly readable/writable/deletable only by the owner or verified admins
     match /users/{userId} {
       allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
@@ -120,7 +165,7 @@ service cloud.firestore {
         && isValidUserProfile(request.resource.data)
         && request.resource.data.keys().hasAll(['displayName', 'updatedAt'])
         && request.resource.data.keys().hasOnly([
-          'displayName', 'photoURL', 'favoriteIds',
+          'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
           'dataSaverEnabled',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
@@ -129,7 +174,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
         && isValidUserProfile(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'displayName', 'photoURL', 'favoriteIds',
+          'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
           'dataSaverEnabled',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
@@ -148,6 +193,114 @@ service cloud.firestore {
           && isValidPlaylist(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'description', 'trackIds', 'updatedAt']);
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(playlistId);
+      }
+    }
+
+    // Minimal public profile directory for finding friends (no emails, no private settings)
+    match /public_profiles/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
+        && isValidPublicProfile(request.resource.data)
+        && request.resource.data.keys().hasAll(['displayName', 'searchName', 'friendCode', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['displayName', 'searchName', 'photoURL', 'friendCode', 'lastActiveAt', 'updatedAt']);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Friend requests (only sender and recipient can read/manage)
+    match /friend_requests/{requestId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        request.auth.uid == resource.data.fromUid ||
+        request.auth.uid == resource.data.toUid
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid == resource.data.fromUid ||
+        request.auth.uid == resource.data.toUid
+      );
+      allow create: if isSignedIn() && isValidId(requestId)
+        && request.resource.data.keys().hasAll(['fromUid', 'toUid', 'fromName', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromPhotoURL', 'fromFriendCode', 'toName', 'toPhotoURL', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() >= 1 && request.resource.data.fromName.size() <= 60
+        && (!('fromPhotoURL' in request.resource.data) || (request.resource.data.fromPhotoURL is string && request.resource.data.fromPhotoURL.size() <= 250000))
+        && (!('fromFriendCode' in request.resource.data) || (request.resource.data.fromFriendCode is string && request.resource.data.fromFriendCode.size() <= 24))
+        && (!('toName' in request.resource.data) || (request.resource.data.toName is string && request.resource.data.toName.size() <= 60))
+        && (!('toPhotoURL' in request.resource.data) || (request.resource.data.toPhotoURL is string && request.resource.data.toPhotoURL.size() <= 250000))
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(requestId)
+        && request.auth.uid == resource.data.toUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['accepted', 'declined']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSignedIn() && (
+        request.auth.uid == resource.data.fromUid ||
+        request.auth.uid == resource.data.toUid
+      );
+    }
+
+    // Active friendships (only the two participants can read/manage)
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        request.auth.uid in resource.data.participants
+      );
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
+      allow create: if isSignedIn() && isValidId(pairId)
+        && request.resource.data.keys().hasAll(['participants', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['participants', 'blockedBy', 'createdAt', 'updatedAt'])
+        && isValidPairParticipants(request.resource.data.participants)
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(pairId)
+        && (request.auth.uid in resource.data.participants)
+        && request.resource.data.participants == resource.data.participants
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blockedBy', 'updatedAt'])
+        && (!('blockedBy' in request.resource.data) || request.resource.data.blockedBy == null || request.resource.data.blockedBy == request.auth.uid)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSignedIn() && (request.auth.uid in resource.data.participants);
+    }
+
+    // Private 1-to-1 chats (strictly isolated to participants)
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        request.auth.uid in resource.data.participants
+      );
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
+      allow create: if isSignedIn() && isValidId(chatId)
+        && request.resource.data.keys().hasAll(['participants', 'lastMessageText', 'lastSenderId', 'lastMessageAt'])
+        && request.resource.data.keys().hasOnly(['participants', 'lastMessageText', 'lastSenderId', 'lastMessageAt', 'unreadBy'])
+        && isValidPairParticipants(request.resource.data.participants)
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 300
+        && request.resource.data.lastSenderId == request.auth.uid
+        && request.resource.data.lastMessageAt == request.time;
+      allow update: if isSignedIn() && isValidId(chatId)
+        && (request.auth.uid in resource.data.participants)
+        && request.resource.data.participants == resource.data.participants
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'lastMessageAt', 'unreadBy'])
+        && (!('lastMessageText' in request.resource.data) || (request.resource.data.lastMessageText is string && request.resource.data.lastMessageText.size() <= 300))
+        && (!('lastMessageAt' in request.resource.data) || request.resource.data.lastMessageAt == request.time);
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn()
+          && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants);
+        allow create: if isSignedIn() && isValidId(messageId)
+          && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
+          && request.resource.data.keys().hasAll(['senderId', 'kind', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'kind', 'text', 'sharedContent', 'reactions', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.kind in ['text', 'share_content']
+          && request.resource.data.text is string && request.resource.data.text.size() <= 1000
+          && (!('sharedContent' in request.resource.data) || isValidSharedContent(request.resource.data.sharedContent))
+          && request.resource.data.createdAt == request.time;
+        allow update: if isSignedIn() && isValidId(messageId)
+          && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
+        allow delete: if isSignedIn() && resource.data.senderId == request.auth.uid;
       }
     }
 

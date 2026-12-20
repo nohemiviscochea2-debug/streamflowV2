@@ -45,12 +45,12 @@ export default function LegalModal({
             exit={{ opacity: 0, scale: 0.96, y: 16 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl bg-[#0e071c] border border-purple-500/25 rounded-3xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[90vh]"
+            className="w-full max-w-3xl bg-[#0a0a0c] border border-white/15 rounded-3xl shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden flex flex-col max-h-[90vh]"
           >
             {/* Header */}
-            <div className="px-5 sm:px-7 py-4 bg-[#140b29] border-b border-purple-500/20 flex items-center justify-between gap-4 shrink-0">
+            <div className="px-5 sm:px-7 py-4 bg-black border-b border-white/10 flex items-center justify-between gap-4 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-400">
+                <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white">
                   {activeTab === "privacy" ? (
                     <Shield className="w-4 h-4" />
                   ) : (
@@ -63,7 +63,7 @@ export default function LegalModal({
                       ? "Política de Privacidad"
                       : "Términos y Condiciones de Uso"}
                   </h2>
-                  <p className="text-[11px] text-purple-300/70">
+                  <p className="text-[11px] text-zinc-400">
                     StreamFlow · AuraCine · Última actualización: Diciembre 2026
                   </p>
                 </div>
@@ -86,7 +86,7 @@ export default function LegalModal({
                 onClick={() => onTabChange("privacy")}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   activeTab === "privacy"
-                    ? "bg-purple-600 text-white"
+                    ? "bg-white text-black"
                     : "bg-white/5 text-zinc-400 hover:text-white"
                 }`}
               >
@@ -97,7 +97,7 @@ export default function LegalModal({
                 onClick={() => onTabChange("terms")}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   activeTab === "terms"
-                    ? "bg-purple-600 text-white"
+                    ? "bg-white text-black"
                     : "bg-white/5 text-zinc-400 hover:text-white"
                 }`}
               >
@@ -110,22 +110,22 @@ export default function LegalModal({
               {activeTab === "privacy" ? (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3.5 rounded-2xl bg-[#160c2e]/70 border border-purple-500/15 space-y-1">
-                      <Lock className="w-4 h-4 text-purple-400" />
+                    <div className="p-3.5 rounded-2xl bg-[#111114] border border-white/10 space-y-1">
+                      <Lock className="w-4 h-4 text-white" />
                       <h3 className="font-bold text-white text-xs">Datos Protegidos</h3>
                       <p className="text-[11px] text-zinc-400">
                         Tu perfil y progreso de reproducción son estrictamente privados y solo tú puedes consultarlos.
                       </p>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-[#160c2e]/70 border border-purple-500/15 space-y-1">
-                      <EyeOff className="w-4 h-4 text-purple-400" />
+                    <div className="p-3.5 rounded-2xl bg-[#111114] border border-white/10 space-y-1">
+                      <EyeOff className="w-4 h-4 text-white" />
                       <h3 className="font-bold text-white text-xs">Sin Exposición Pública</h3>
                       <p className="text-[11px] text-zinc-400">
                         No publicamos correos electrónicos, historiales ni listas personales frente a otros visitantes.
                       </p>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-[#160c2e]/70 border border-purple-500/15 space-y-1">
-                      <Server className="w-4 h-4 text-purple-400" />
+                    <div className="p-3.5 rounded-2xl bg-[#111114] border border-white/10 space-y-1">
+                      <Server className="w-4 h-4 text-white" />
                       <h3 className="font-bold text-white text-xs">Enlaces Cifrados</h3>
                       <p className="text-[11px] text-zinc-400">
                         Los flujos de video y audio se sirven mediante tokens temporales firmados en el servidor.
@@ -195,14 +195,14 @@ export default function LegalModal({
             </div>
 
             {/* Footer */}
-            <div className="px-5 sm:px-7 py-3.5 bg-[#120926] border-t border-purple-500/15 flex items-center justify-between shrink-0">
+            <div className="px-5 sm:px-7 py-3.5 bg-black border-t border-white/10 flex items-center justify-between shrink-0">
               <span className="text-[11px] text-zinc-500">
                 © 2026 StreamFlow · AuraCine · streamflow.edgeone.dev
               </span>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-colors cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold transition-colors cursor-pointer"
               >
                 Entendido
               </button>

@@ -303,7 +303,7 @@ export default function SearchCommandModal({
               </div>
             ) : (
               <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10">
-                <Sparkles className="w-5 h-5 text-purple-400 shrink-0" />
+                <Sparkles className="w-5 h-5 text-white shrink-0" />
                 <input
                   ref={inputRef}
                   type="text"
@@ -354,9 +354,7 @@ export default function SearchCommandModal({
                     className={cn(
                       "relative px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer shrink-0",
                       isActive
-                        ? tab.id === "ai"
-                          ? "bg-purple-600/25 text-purple-200 border border-purple-500/50"
-                          : "bg-white text-black border border-white"
+                        ? "bg-white text-black border border-white"
                         : "text-zinc-400 hover:text-white hover:bg-white/8 border border-transparent"
                     )}
                   >
@@ -381,7 +379,7 @@ export default function SearchCommandModal({
                           key={mood}
                           type="button"
                           onClick={() => handleRunAI(mood)}
-                          className="px-3 py-1.5 rounded-xl bg-[#111114] hover:bg-purple-600/20 border border-white/10 hover:border-purple-400/50 text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-[#111114] hover:bg-white/10 border border-white/10 hover:border-white/35 text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer"
                         >
                           {mood}
                         </button>
@@ -391,7 +389,7 @@ export default function SearchCommandModal({
 
                   {aiLoading && (
                     <div className="py-10 flex flex-col items-center justify-center gap-3 text-zinc-400 text-xs">
-                      <Loader2 className="w-6 h-6 text-purple-400 animate-spin" />
+                      <Loader2 className="w-6 h-6 text-white animate-spin" />
                       <span>Analizando el catálogo para ti...</span>
                     </div>
                   )}
@@ -409,7 +407,7 @@ export default function SearchCommandModal({
                           Recomendaciones para ti
                         </span>
                         {aiSource === "gemini" && (
-                          <span className="text-[10px] font-semibold text-purple-300 flex items-center gap-1">
+                          <span className="text-[10px] font-semibold text-zinc-300 flex items-center gap-1">
                             <Sparkles className="w-3 h-3" /> IA
                           </span>
                         )}
@@ -429,7 +427,7 @@ export default function SearchCommandModal({
                             key={item.id}
                             type="button"
                             onClick={() => handleSelectItem(item)}
-                            className="w-full flex items-center gap-3.5 p-2.5 rounded-2xl bg-[#111114] hover:bg-zinc-900 border border-white/8 hover:border-purple-400/50 text-left transition-all cursor-pointer group"
+                            className="w-full flex items-center gap-3.5 p-2.5 rounded-2xl bg-[#111114] hover:bg-zinc-900 border border-white/8 hover:border-white/35 text-left transition-all cursor-pointer group"
                           >
                             <img
                               src={thumb}
@@ -444,7 +442,7 @@ export default function SearchCommandModal({
                             />
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-white truncate group-hover:text-purple-200">
+                                <span className="text-sm font-bold text-white truncate group-hover:text-zinc-200">
                                   {item.title}
                                 </span>
                                 {item.year && (
@@ -510,7 +508,7 @@ export default function SearchCommandModal({
                           setActiveTab("ai");
                           handleRunAI(query);
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-xs font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>Preguntar a la IA</span>
@@ -538,7 +536,7 @@ export default function SearchCommandModal({
                             className={cn(
                               "w-full flex items-center gap-3 p-2 rounded-2xl text-left transition-colors cursor-pointer border",
                               isSelected
-                                ? "bg-white/10 border-purple-400/50 text-white"
+                                ? "bg-white/10 border-white/40 text-white"
                                 : "bg-transparent border-transparent text-zinc-200 hover:bg-white/6"
                             )}
                           >
@@ -559,7 +557,7 @@ export default function SearchCommandModal({
                               </p>
                               <p className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
                                 {isMusic ? (
-                                  <Music className="w-3 h-3 text-purple-400 shrink-0" />
+                                  <Music className="w-3 h-3 text-zinc-300 shrink-0" />
                                 ) : item.type === "series" ? (
                                   <Tv className="w-3 h-3 text-zinc-400 shrink-0" />
                                 ) : (
@@ -577,7 +575,7 @@ export default function SearchCommandModal({
                               </p>
                             </div>
                             {isSelected && (
-                              <CornerDownLeft className="w-4 h-4 text-purple-300 shrink-0 mr-1.5" />
+                              <CornerDownLeft className="w-4 h-4 text-zinc-200 shrink-0 mr-1.5" />
                             )}
                           </button>
                         );

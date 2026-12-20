@@ -9,6 +9,8 @@ import {
   X,
   ChevronRight,
   Trash2,
+  Megaphone,
+  MessageSquare,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { ContentItem, NotificationPrefs } from "@/src/types";
@@ -38,14 +40,16 @@ interface NotificationCenterProps {
   notifications: AppNotification[];
   onOpenContent: (item: ContentItem) => void;
   onOpenAccountNotifications: () => void;
+  onOpenChatWith?: (friendUid?: string) => void;
 }
 
-type NotifFilter = "all" | "release" | "music" | "account";
+type NotifFilter = "all" | "release" | "music" | "announcement" | "account";
 
 export default function NotificationCenter({
   notifications,
   onOpenContent,
   onOpenAccountNotifications,
+  onOpenChatWith,
 }: NotificationCenterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [filter, setFilter] = useState<NotifFilter>("all");
@@ -72,7 +76,6 @@ export default function NotificationCenter({
     return () => window.removeEventListener("auracine_notifications_change", syncState);
   }, []);
 
-  // Subscribe to live in-app release toasts
   useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeToLiveToasts((msg) => {
@@ -86,7 +89,6 @@ export default function NotificationCenter({
     };
   }, []);
 
-  // Offer notification permission on Web, Phone, Tablet & Android TV
   useEffect(() => {
     let cancelled = false;
     const checkAndPrompt = async () => {
@@ -103,7 +105,7 @@ export default function NotificationCenter({
     };
     const timer = setTimeout(() => {
       void checkAndPrompt();
-    }, 1000);
+    }, 1200);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -146,7 +148,7 @@ export default function NotificationCenter({
   };
 
   const togglePref = (key: keyof NotificationPrefs) => {
-    const next = { ...prefs, [key]: !prefs[key] };
+    const next = { ...prefs, [key]: !(prefs[key] ?? true) };
     setPrefs(next);
     setNotificationPrefs(next);
   };
@@ -160,7 +162,7 @@ export default function NotificationCenter({
           aria-label="Notificaciones"
           title="Notificaciones"
           className={cn(
-            "relative flex items-center justify-center w-9 h-9 rounded-xl border transition-colors cursor-pointer",
+            "relative flex items-center justify-center w-9 h-9 sm:w-9 sm:h-9 rounded-xl border transition-colors cursor-pointer",
             isOpen
               ? "bg-white text-black border-white"
               : "bg-[#0d0d10] hover:bg-zinc-900 text-zinc-200 border-white/12"
@@ -168,7 +170,7 @@ export default function NotificationCenter({
         >
           <Bell className="w-4 h-4" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-purple-600 text-white text-[10px] font-mono tabular-nums font-bold flex items-center justify-center border border-black">
+            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-white text-black text-[10px] font-mono tabular-nums font-black flex items-center justify-center border border-black">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
@@ -181,35 +183,46 @@ export default function NotificationCenter({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.97 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute right-0 mt-2 z-50 w-80 sm:w-96 bg-[#0a0a0c] border border-white/12 rounded-2xl shadow-2xl overflow-hidden"
+              className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 z-[65] sm:w-96 bg-[#0a0a0c] border border-white/14 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.95)] overflow-hidden"
             >
               <div className="px-4 py-3 bg-black border-b border-white/10 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-purple-400" />
+                  <Bell className="w-4 h-4 text-white" />
                   <h3 className="text-sm font-bold text-white">Notificaciones</h3>
                 </div>
-                {unreadCount > 0 && (
+                <div className="flex items-center gap-2">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markAllNotificationsAsRead(notifications.map((n) => n.id));
+                        setReadIds(getReadNotificationIds());
+                      }}
+                      className="text-[11px] font-bold text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>Marcar leídas</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      markAllNotificationsAsRead(notifications.map((n) => n.id));
-                      setReadIds(getReadNotificationIds());
-                    }}
-                    className="text-[11px] font-bold text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                    onClick={() => setIsOpen(false)}
+                    className="sm:hidden p-1 text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label="Cerrar"
                   >
-                    <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Marcar leídas</span>
+                    <X className="w-4 h-4" />
                   </button>
-                )}
+                </div>
               </div>
 
-              {/* Category Filter Tabs */}
-              <div className="px-3 py-2 border-b border-white/8 flex items-center gap-1 bg-black/50">
+              {/* Filter Tabs */}
+              <div className="px-3 py-2 border-b border-white/8 flex items-center gap-1 overflow-x-auto no-scrollbar bg-black/60">
                 {(
                   [
                     { id: "all", label: "Todas" },
                     { id: "release", label: "Estrenos" },
                     { id: "music", label: "Música" },
+                    { id: "announcement", label: "Avisos" },
                     { id: "account", label: "Cuenta" },
                   ] as Array<{ id: NotifFilter; label: string }>
                 ).map((t) => (
@@ -218,7 +231,7 @@ export default function NotificationCenter({
                     type="button"
                     onClick={() => setFilter(t.id)}
                     className={cn(
-                      "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer",
+                      "px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
                       filter === t.id
                         ? "bg-white text-black"
                         : "text-zinc-400 hover:text-white hover:bg-white/6"
@@ -230,13 +243,13 @@ export default function NotificationCenter({
               </div>
 
               {browserPerm === "default" && (
-                <div className="p-3 bg-purple-950/25 border-b border-white/10 flex items-center justify-between gap-3">
+                <div className="p-3 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-white">
                       Activa alertas de estrenos
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      Recibe avisos en tu dispositivo.
+                      Recibe avisos reales en este dispositivo.
                     </p>
                   </div>
                   <button
@@ -255,7 +268,7 @@ export default function NotificationCenter({
                     No hay notificaciones en esta categoría.
                   </div>
                 ) : (
-                  visibleNotifications.slice(0, 10).map((notif) => {
+                  visibleNotifications.slice(0, 14).map((notif) => {
                     const isRead = readIds.includes(notif.id);
                     return (
                       <div
@@ -273,15 +286,21 @@ export default function NotificationCenter({
                             setIsOpen(false);
                             if (notif.contentItem) {
                               onOpenContent(notif.contentItem);
+                            } else if (notif.kind === "chat") {
+                              onOpenChatWith?.();
                             } else {
                               onOpenAccountNotifications();
                             }
                           }}
                           className="flex items-start gap-3 flex-1 min-w-0 text-left cursor-pointer"
                         >
-                          <div className="w-8 h-8 rounded-lg bg-white/6 border border-white/10 text-purple-300 flex items-center justify-center shrink-0 mt-0.5">
+                          <div className="w-8 h-8 rounded-lg bg-white/8 border border-white/12 text-white flex items-center justify-center shrink-0 mt-0.5">
                             {notif.kind === "music" ? (
                               <Music className="w-3.5 h-3.5" />
+                            ) : notif.kind === "announcement" ? (
+                              <Megaphone className="w-3.5 h-3.5" />
+                            ) : notif.kind === "chat" ? (
+                              <MessageSquare className="w-3.5 h-3.5" />
                             ) : notif.kind === "account" ? (
                               <Shield className="w-3.5 h-3.5" />
                             ) : (
@@ -313,7 +332,7 @@ export default function NotificationCenter({
                           }}
                           title="Descartar"
                           aria-label="Descartar notificación"
-                          className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-200 hover:bg-white/10 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                          className="p-1.5 rounded-lg text-zinc-600 hover:text-white hover:bg-white/10 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -324,30 +343,34 @@ export default function NotificationCenter({
               </div>
 
               {/* Quick Category Prefs */}
-              <div className="px-3.5 py-2.5 bg-black/60 border-t border-white/8 flex items-center justify-between gap-2 text-[10px]">
-                <span className="text-zinc-500 font-semibold">Alertas:</span>
-                <div className="flex items-center gap-1.5">
+              <div className="px-3.5 py-2.5 bg-black/60 border-t border-white/8 flex items-center justify-between gap-2 text-[10px] overflow-x-auto no-scrollbar">
+                <span className="text-zinc-500 font-semibold shrink-0">Alertas:</span>
+                <div className="flex items-center gap-1.5 shrink-0">
                   {(
                     [
                       { key: "releases", label: "Estrenos" },
                       { key: "music", label: "Música" },
-                      { key: "account", label: "Cuenta" },
+                      { key: "announcements", label: "Avisos" },
+                      { key: "chat", label: "Chat" },
                     ] as Array<{ key: keyof NotificationPrefs; label: string }>
-                  ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => togglePref(item.key)}
-                      className={cn(
-                        "px-2 py-0.5 rounded-md font-bold border transition-colors cursor-pointer",
-                        prefs[item.key]
-                          ? "bg-purple-600/20 border-purple-500/45 text-purple-200"
-                          : "bg-transparent border-white/10 text-zinc-500 hover:text-zinc-300"
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  ).map((item) => {
+                    const active = prefs[item.key] ?? true;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => togglePref(item.key)}
+                        className={cn(
+                          "px-2 py-1 rounded-md font-bold border transition-colors cursor-pointer whitespace-nowrap",
+                          active
+                            ? "bg-white text-black border-white"
+                            : "bg-transparent border-white/12 text-zinc-500 hover:text-zinc-300"
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -369,7 +392,7 @@ export default function NotificationCenter({
         </AnimatePresence>
       </div>
 
-      {/* Live In-App Release Toast */}
+      {/* Live In-App Release/Chat Toast (positioned safely above mobile bottom nav) */}
       <AnimatePresence>
         {liveToast && (
           <motion.div
@@ -377,11 +400,15 @@ export default function NotificationCenter({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-5 left-5 z-[9985] max-w-sm w-[calc(100vw-2.5rem)] bg-[#0a0a0c]/95 border border-purple-500/45 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
+            className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-[9985] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/25 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
           >
-            <div className="w-9 h-9 rounded-xl bg-purple-600/25 border border-purple-400/40 flex items-center justify-center text-purple-300 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white text-black flex items-center justify-center shrink-0">
               {liveToast.kind === "music" ? (
                 <Music className="w-4 h-4" />
+              ) : liveToast.kind === "chat" ? (
+                <MessageSquare className="w-4 h-4" />
+              ) : liveToast.kind === "announcement" ? (
+                <Megaphone className="w-4 h-4" />
               ) : (
                 <Play className="w-4 h-4 fill-current" />
               )}
@@ -390,17 +417,18 @@ export default function NotificationCenter({
               <p className="text-xs font-bold text-white truncate">{liveToast.title}</p>
               <p className="text-[11px] text-zinc-400 truncate">{liveToast.body}</p>
             </div>
-            {liveToast.contentItem && (
+            {(liveToast.contentItem || liveToast.kind === "chat") && (
               <button
                 type="button"
                 onClick={() => {
-                  const item = liveToast.contentItem!;
+                  const toast = liveToast;
                   setLiveToast(null);
-                  onOpenContent(item);
+                  if (toast.contentItem) onOpenContent(toast.contentItem);
+                  else if (toast.kind === "chat") onOpenChatWith?.(toast.chatFriendUid);
                 }}
                 className="px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black text-[11px] font-bold shrink-0 cursor-pointer"
               >
-                Ver
+                Abrir
               </button>
             )}
             <button
@@ -415,7 +443,7 @@ export default function NotificationCenter({
         )}
       </AnimatePresence>
 
-      {/* Non-blocking Floating Permission Request Toast */}
+      {/* Non-blocking Floating Permission Prompt */}
       <AnimatePresence>
         {showFloatingPrompt && browserPerm === "default" && (
           <motion.div
@@ -423,11 +451,11 @@ export default function NotificationCenter({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-5 right-5 z-[9980] max-w-sm w-[calc(100vw-2.5rem)] bg-[#0a0a0c]/95 border border-white/15 rounded-2xl p-4 shadow-2xl backdrop-blur-xl space-y-3"
+            className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[9980] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/18 rounded-2xl p-4 shadow-2xl backdrop-blur-xl space-y-3"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-white/8 border border-white/15 flex items-center justify-center text-purple-300 shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                   <BellRing className="w-4 h-4" />
                 </div>
                 <div className="space-y-1">
@@ -435,7 +463,7 @@ export default function NotificationCenter({
                     ¿Permitir notificaciones de StreamFlow?
                   </h4>
                   <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    Entérate al instante cuando se publiquen nuevas películas, series y canciones MP3.
+                    Te avisaremos al instante de estrenos, música nueva, avisos y mensajes de amigos.
                   </p>
                 </div>
               </div>
