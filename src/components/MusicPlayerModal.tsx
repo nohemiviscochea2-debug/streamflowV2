@@ -623,7 +623,7 @@ export default function MusicPlayerModal({
                 <button
                   type="button"
                   onClick={togglePlay}
-                  className="w-8 h-8 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full accent-btn flex items-center justify-center cursor-pointer"
                   aria-label={isPlaying ? "Pausar" : "Reproducir"}
                 >
                   {isPlaying ? (
@@ -997,7 +997,7 @@ export default function MusicPlayerModal({
                       wasPlayingAudioRef.current = true;
                       audioRef.current?.load();
                     }}
-                    className="px-3 py-1 rounded-lg bg-white text-black font-bold cursor-pointer shrink-0"
+                    className="px-3 py-1 rounded-lg accent-bg accent-fg font-bold cursor-pointer shrink-0"
                   >
                     Reintentar
                   </button>
@@ -1016,7 +1016,7 @@ export default function MusicPlayerModal({
                     <button
                       type="button"
                       onClick={() => setServerIndex((prev) => (prev + 1) % servers.length)}
-                      className="px-3 py-1 rounded-lg bg-white text-black font-bold cursor-pointer"
+                      className="px-3 py-1 rounded-lg accent-bg accent-fg font-bold cursor-pointer"
                     >
                       Probar otro
                     </button>
@@ -1138,7 +1138,7 @@ export default function MusicPlayerModal({
                   <button
                     type="button"
                     onClick={togglePlay}
-                    className="w-14 h-14 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition-transform ring-2 ring-white/40 active:scale-95 cursor-pointer"
+                    className="w-14 h-14 rounded-full accent-btn flex items-center justify-center transition-transform ring-2 ring-white/40 active:scale-95 cursor-pointer"
                     title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
                   >
                     {isPlaying ? (
@@ -1225,7 +1225,7 @@ export default function MusicPlayerModal({
                               }}
                               className={`w-full text-left px-2 py-1 text-xs font-bold rounded-lg cursor-pointer ${
                                 playbackSpeed === spd
-                                  ? "bg-white text-black"
+                                  ? "accent-bg accent-fg"
                                   : "text-zinc-300 hover:bg-white/10"
                               }`}
                             >
@@ -1266,7 +1266,7 @@ export default function MusicPlayerModal({
                               }}
                               className={`w-full text-left px-2.5 py-1 text-xs font-bold rounded-lg cursor-pointer ${
                                 sleepMinutes === mins
-                                  ? "bg-white text-black"
+                                  ? "accent-bg accent-fg"
                                   : "text-zinc-300 hover:bg-white/10"
                               }`}
                             >
@@ -1283,7 +1283,7 @@ export default function MusicPlayerModal({
                       className={cn(
                         "w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer",
                         activePanel === "queue"
-                          ? "bg-white text-black"
+                          ? "accent-bg accent-fg"
                           : "text-zinc-400 hover:text-white hover:bg-white/10"
                       )}
                       title="Cola de reproducción"
@@ -1297,7 +1297,7 @@ export default function MusicPlayerModal({
                       className={cn(
                         "w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer",
                         activePanel === "playlist"
-                          ? "bg-white text-black"
+                          ? "accent-bg accent-fg"
                           : "text-zinc-400 hover:text-white hover:bg-white/10"
                       )}
                       title="Guardar en lista"
@@ -1311,7 +1311,7 @@ export default function MusicPlayerModal({
                       className={cn(
                         "w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer",
                         activePanel === "info"
-                          ? "bg-white text-black"
+                          ? "accent-bg accent-fg"
                           : "text-zinc-400 hover:text-white hover:bg-white/10"
                       )}
                       title="Información"

@@ -263,42 +263,98 @@ export async function loadMoreCatalogItems(): Promise<number> {
   }
 }
 
+let initialLoadTimer: number | null = null;
+
+function clearInitialLoadTimer() {
+  if (initialLoadTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(initialLoadTimer);
+    initialLoadTimer = null;
+  }
+}
+
 export function startCatalogPreload() {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
 
-  const catalogQuery = query(
-    collection(db, "content"),
-    orderBy("addedAt", "desc"),
-    limit(CATALOG_QUERY_LIMIT)
-  );
+  try {
+    const catalogQuery = query(
+      collection(db, "content"),
+      orderBy("addedAt", "desc"),
+      limit(CATALOG_QUERY_LIMIT)
+    );
 
-  let isFirstSnapshot = true;
-  unsubscribeFirestore = onSnapshot(
-    catalogQuery,
-    { includeMetadataChanges: false },
-    (snapshot) => {
-      if (snapshot.docs.length > 0) {
-        lastDocSnapshot = snapshot.docs[snapshot.docs.length - 1];
+    let isFirstSnapshot = true;
+    let settled = false;
+
+    clearInitialLoadTimer();
+    initialLoadTimer = window.setTimeout(() => {
+      if (settled) return;
+      // One-shot fallback if WebChannel streaming stalls before delivering the first snapshot
+      getDocs(catalogQuery)
+        .then((snap) => {
+          if (settled) return;
+          settled = true;
+          clearInitialLoadTimer();
+          if (snap.docs.length > 0) {
+            lastDocSnapshot = snap.docs[snap.docs.length - 1];
+          }
+          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ContentItem));
+          applySnapshotItems(items, false, snap.docs.length >= CATALOG_QUERY_LIMIT);
+        })
+        .catch(() => {
+          if (settled) return;
+          settled = true;
+          clearInitialLoadTimer();
+          currentState = {
+            ...currentState,
+            isLoading: false,
+            hasConnectionError: currentState.items.length === 0,
+            errorMessage: "Conexión con la base de datos interrumpida o fuera de línea. Revisa tu conexión de red.",
+          };
+          emitState();
+        });
+    }, 8500);
+
+    unsubscribeFirestore = onSnapshot(
+      catalogQuery,
+      { includeMetadataChanges: false },
+      (snapshot) => {
+        settled = true;
+        clearInitialLoadTimer();
+        if (snapshot.docs.length > 0) {
+          lastDocSnapshot = snapshot.docs[snapshot.docs.length - 1];
+        }
+        const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ContentItem));
+        applySnapshotItems(items, !isFirstSnapshot, snapshot.docs.length >= CATALOG_QUERY_LIMIT);
+        isFirstSnapshot = false;
+      },
+      (error) => {
+        settled = true;
+        clearInitialLoadTimer();
+        handleFirestoreError(error, OperationType.LIST, "content");
+        currentState = {
+          ...currentState,
+          isLoading: false,
+          hasConnectionError: currentState.items.length === 0,
+          errorMessage: getFirestoreErrorMessage(error),
+        };
+        emitState();
       }
-      const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ContentItem));
-      applySnapshotItems(items, !isFirstSnapshot, snapshot.docs.length >= CATALOG_QUERY_LIMIT);
-      isFirstSnapshot = false;
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, "content");
-      currentState = {
-        ...currentState,
-        isLoading: false,
-        hasConnectionError: currentState.items.length === 0,
-        errorMessage: getFirestoreErrorMessage(error),
-      };
-      emitState();
-    }
-  );
+    );
+  } catch (error) {
+    clearInitialLoadTimer();
+    currentState = {
+      ...currentState,
+      isLoading: false,
+      hasConnectionError: currentState.items.length === 0,
+      errorMessage: getFirestoreErrorMessage(error),
+    };
+    emitState();
+  }
 }
 
 export function refreshCatalog() {
+  clearInitialLoadTimer();
   if (unsubscribeFirestore) {
     unsubscribeFirestore();
     unsubscribeFirestore = null;

@@ -1,5 +1,15 @@
 import { ContentItem, CoverSearchResult } from "@/src/types";
 import { apiUrl } from "@/src/lib/apiConfig";
+import {
+  buildClientCatalogMetadata,
+  cleanCatalogQuery,
+  CoverSourceFilter,
+  normalizeCompare,
+  runDirectBrowserCoverSearch,
+  scoreCoverResult,
+} from "@/src/lib/catalogLookup";
+
+export type { CoverSourceFilter };
 
 export interface GeneratedMetadata {
   title: string;
@@ -17,102 +27,128 @@ export interface GeneratedMetadata {
   year?: string;
   tags?: string[];
   suggestedPosterKeyword?: string;
+  source?: "gemini-grounded" | "gemini-helium" | "catalog-browser" | "fallback";
+  sources?: { title: string; url: string }[];
+  coverCandidates?: CoverSearchResult[];
 }
 
+async function postJsonWithShortTimeout(
+  path: string,
+  body: unknown,
+  timeoutMs = 7500
+): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(apiUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const ct = res.headers.get("content-type") || "";
+    if (!res.ok || !ct.includes("application/json")) {
+      return null;
+    }
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Hybrid Cover Finder:
+ * - Queries real public catalogs directly from the browser (TVMaze, Jikan, iTunes + JSONP, Deezer JSONP, Wikipedia ES),
+ *   so it works 100% on EdgeOne Pages static hosting and inside the Android APK.
+ * - Opportunistically merges results from the backend `/api/media/search-covers` (with Gemini title normalization)
+ *   when the full-stack server is reachable.
+ */
 export async function searchRealCovers(
   title: string,
   type: "movie" | "series" | "music",
-  category?: string
-): Promise<{ results: CoverSearchResult[]; queryUsed: string }> {
+  category?: string,
+  sourceFilter: CoverSourceFilter = "all"
+): Promise<{
+  results: CoverSearchResult[];
+  queryUsed: string;
+  source: "hybrid" | "browser" | "server";
+}> {
   const cleanTitle = title.trim();
   if (!cleanTitle) {
-    return { results: [], queryUsed: "" };
+    return { results: [], queryUsed: "", source: "browser" };
   }
 
-  const res = await fetch(apiUrl("/api/media/search-covers"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: cleanTitle, type, category }),
-  });
+  const { clean, yearHint } = cleanCatalogQuery(cleanTitle);
+  const catLower = (category || "").toLowerCase();
+  const resolvedType: "movie" | "series" | "music" | "anime" =
+    type === "music" || catLower.includes("música") || catLower.includes("musica")
+      ? "music"
+      : catLower.includes("anime")
+      ? "anime"
+      : type === "series"
+      ? "series"
+      : "movie";
 
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody?.error || "No se pudieron buscar portadas reales.");
+  // Run browser direct search and optional backend search concurrently
+  const [browserRes, serverJson] = await Promise.all([
+    runDirectBrowserCoverSearch(cleanTitle, type, category, sourceFilter).catch(() => ({
+      results: [] as CoverSearchResult[],
+      queryUsed: clean,
+    })),
+    postJsonWithShortTimeout(
+      "/api/media/search-covers",
+      { title: cleanTitle, type, category, sourceFilter },
+      6500
+    ),
+  ]);
+
+  const serverResults: CoverSearchResult[] = Array.isArray(serverJson?.results)
+    ? (serverJson.results as CoverSearchResult[])
+    : [];
+  const queryUsed =
+    typeof serverJson?.queryUsed === "string" && serverJson.queryUsed.trim()
+      ? serverJson.queryUsed.trim()
+      : browserRes.queryUsed || clean;
+
+  const combined = [...serverResults, ...browserRes.results];
+  const seen = new Set<string>();
+  const ranked: { item: CoverSearchResult; score: number }[] = [];
+
+  for (const item of combined) {
+    if (!item?.url) continue;
+    const normalizedUrl = item.url.replace(/^http:/, "https:");
+    if (seen.has(normalizedUrl)) continue;
+    seen.add(normalizedUrl);
+    ranked.push({
+      item: { ...item, url: normalizedUrl },
+      score: scoreCoverResult(item, queryUsed || clean, resolvedType, yearHint),
+    });
   }
 
-  const json = await res.json();
+  ranked.sort((a, b) => b.score - a.score);
+
+  const source: "hybrid" | "browser" | "server" =
+    serverResults.length > 0 && browserRes.results.length > 0
+      ? "hybrid"
+      : serverResults.length > 0
+      ? "server"
+      : "browser";
+
   return {
-    results: Array.isArray(json.results) ? (json.results as CoverSearchResult[]) : [],
-    queryUsed: typeof json.queryUsed === "string" ? json.queryUsed : cleanTitle,
+    results: ranked.slice(0, 24).map((r) => r.item),
+    queryUsed,
+    source,
   };
 }
 
-function generateClientFallback(titleQuery: string): GeneratedMetadata {
-  const cleanTitle = titleQuery.trim();
-  const lower = cleanTitle.toLowerCase();
-
-  let category: string = "Movies";
-  let type: "movie" | "series" | "music" = "movie";
-  let tags: string[] = ["Drama", "Suspenso", "Acción"];
-
-  if (
-    lower.includes("mp3") ||
-    lower.includes("audio") ||
-    lower.includes("music") ||
-    lower.includes("canción") ||
-    lower.includes("cancion") ||
-    lower.includes("remix") ||
-    lower.includes("soundtrack")
-  ) {
-    category = "Música";
-    type = "music";
-    tags = ["Música", "Audio HD"];
-  } else if (
-    lower.includes("anime") ||
-    lower.includes("titan") ||
-    lower.includes("piece") ||
-    lower.includes("naruto") ||
-    lower.includes("shippuden") ||
-    lower.includes("jujutsu") ||
-    lower.includes("kimetsu") ||
-    lower.includes("hero academia") ||
-    lower.includes("dragon ball")
-  ) {
-    category = "Anime";
-    type = "series";
-    tags = ["Anime", "Acción", "Fantasía"];
-  } else if (lower.includes("dorama") || lower.includes("k-drama") || lower.includes("corea")) {
-    category = "Doramas";
-    type = "series";
-    tags = ["Dorama", "Romance", "Drama"];
-  } else if (lower.includes("temporada") || lower.includes("season") || lower.includes("serie")) {
-    category = "Series";
-    type = "series";
-    tags = ["Serie de TV", "Drama", "Misterio"];
-  } else if (lower.includes("documental")) {
-    category = "Documentales";
-    type = "movie";
-    tags = ["Documental", "Investigación"];
-  } else if (lower.includes("animac") || lower.includes("infantil") || lower.includes("disney")) {
-    category = "Animación";
-    type = "movie";
-    tags = ["Animación", "Familiar", "Aventura"];
-  }
-
-  return {
-    title: cleanTitle,
-    description:
-      type === "music"
-        ? `"${cleanTitle}" es una pista de audio seleccionada para disfrutar en alta fidelidad dentro del reproductor musical de StreamFlow · AuraCine.`
-        : `"${cleanTitle}" es una producción audiovisual destacada con cuidada dirección y personajes memorables.`,
-    category,
-    type,
-    year: "",
-    tags,
-    suggestedPosterKeyword: cleanTitle.replace(/[^a-zA-Z0-9 ]/g, "").trim(),
-  };
-}
-
+/**
+ * Hybrid AI Metadata Generator:
+ * - Tries grounded backend Gemini (`/api/ai/metadata` with Google Search grounding).
+ * - If unavailable (EdgeOne static / APK) or server returns fallback boilerplate, enriches directly
+ *   via real public catalogs (Wikipedia ES + TVMaze + Jikan + iTunes) so results are always accurate.
+ */
 export async function generateContentMetadata(
   titleQuery: string
 ): Promise<GeneratedMetadata | null> {
@@ -120,26 +156,96 @@ export async function generateContentMetadata(
     return null;
   }
 
-  try {
-    const res = await fetch(apiUrl("/api/ai/metadata"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: titleQuery.trim() }),
-    });
+  const cleanTitle = titleQuery.trim();
 
-    const ct = res.headers.get("content-type") || "";
-    if (res.ok && ct.includes("application/json")) {
-      const json = await res.json();
-      if (json.success && json.data) {
-        return json.data as GeneratedMetadata;
-      }
+  const [serverJson, browserBundle] = await Promise.all([
+    postJsonWithShortTimeout("/api/ai/metadata", { title: cleanTitle }, 12000),
+    buildClientCatalogMetadata(cleanTitle).catch(() => null),
+  ]);
+
+  if (
+    serverJson?.success &&
+    serverJson?.data &&
+    serverJson.source &&
+    serverJson.source !== "fallback"
+  ) {
+    const serverData = serverJson.data as GeneratedMetadata;
+    const mergedCovers: CoverSearchResult[] = [];
+    const seenCover = new Set<string>();
+    for (const c of [
+      ...(Array.isArray(serverData.coverCandidates) ? serverData.coverCandidates : []),
+      ...(browserBundle?.coverCandidates || []),
+    ]) {
+      if (!c?.url || seenCover.has(c.url)) continue;
+      seenCover.add(c.url);
+      mergedCovers.push(c);
     }
-  } catch (err) {
-    console.warn("Server AI metadata endpoint returned error, using smart fallback:", err);
+
+    return {
+      ...serverData,
+      source:
+        serverJson.source === "gemini-grounded" ? "gemini-grounded" : "gemini-helium",
+      sources:
+        Array.isArray(serverData.sources) && serverData.sources.length > 0
+          ? serverData.sources
+          : browserBundle?.sources || [],
+      coverCandidates: mergedCovers.slice(0, 16),
+    };
   }
 
-  return generateClientFallback(titleQuery);
+  if (browserBundle && browserBundle.foundRealData) {
+    return {
+      title: browserBundle.title,
+      description: browserBundle.description,
+      category: browserBundle.category,
+      type: browserBundle.type,
+      year: browserBundle.year,
+      tags: browserBundle.tags,
+      suggestedPosterKeyword: browserBundle.suggestedPosterKeyword,
+      source: "catalog-browser",
+      sources: browserBundle.sources,
+      coverCandidates: browserBundle.coverCandidates,
+    };
+  }
+
+  return {
+    title: cleanTitle,
+    description: `"${cleanTitle}" está listo para catalogarse en StreamFlow · AuraCine.`,
+    category: "Movies",
+    type: "movie",
+    year: "",
+    tags: ["Destacado"],
+    suggestedPosterKeyword: cleanCatalogQuery(cleanTitle).clean,
+    source: "fallback",
+    sources: [],
+    coverCandidates: [],
+  };
 }
+
+const MOOD_SYNONYMS: Record<string, string[]> = {
+  terror: ["horror", "miedo", "suspenso", "thriller", "sobrenatural", "fantasma", "zombi", "oscuro"],
+  miedo: ["terror", "horror", "suspenso", "thriller", "misterio"],
+  risa: ["comedia", "comedy", "humor", "divertida", "graciosa", "parodia"],
+  comedia: ["risa", "humor", "divertida", "comedy", "ligera"],
+  amor: ["romance", "romantica", "dorama", "drama", "corazon", "pareja"],
+  romance: ["amor", "romantica", "dorama", "drama"],
+  accion: ["action", "pelea", "aventura", "superheroes", "guerra", "explosivo", "thriller"],
+  aventura: ["accion", "fantasia", "viaje", "epic", "epica"],
+  triste: ["drama", "emocional", "llorar", "melancolia", "sentimental"],
+  drama: ["emocional", "historia", "real", "suspenso"],
+  anime: ["japon", "shonen", "seinen", "isekai", "manga", "animacion", "fantasia"],
+  dorama: ["corea", "kdrama", "k-drama", "romance", "asia"],
+  misterio: ["suspenso", "detective", "crimen", "policial", "thriller", "enigma"],
+  scifi: ["ciencia ficcion", "sci-fi", "futuro", "espacio", "cyberpunk", "tecnologia"],
+  futuro: ["ciencia ficcion", "sci-fi", "espacio", "robot", "distopia"],
+  estudiar: ["musica", "lofi", "focus", "instrumental", "relax", "tranquila", "chill", "soundtrack"],
+  fiesta: ["musica", "bailable", "electronica", "pop", "reggaeton", "remix", "urbano"],
+  relax: ["musica", "tranquila", "lofi", "chill", "instrumental", "ambient"],
+  musica: ["cancion", "audio", "mp3", "album", "ost", "soundtrack", "banda"],
+  familia: ["animacion", "infantil", "ninos", "disney", "pixar", "aventura"],
+  corta: ["pelicula", "documental", "rapida"],
+  documental: ["historia", "real", "naturaleza", "ciencia", "biografia"],
+};
 
 export async function getAIAssistedRecommendations(
   userQuery: string,
@@ -153,52 +259,72 @@ export async function getAIAssistedRecommendations(
     };
   }
 
-  try {
-    const res = await fetch(apiUrl("/api/ai/recommendations"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: userQuery, catalog }),
-    });
-
-    const ct = res.headers.get("content-type") || "";
-    if (res.ok && ct.includes("application/json")) {
-      const json = await res.json();
-      if (json.success && json.data) {
-        return { ...json.data, source: json.source };
-      }
-    }
-  } catch (err) {
-    console.warn("AI recommendations fetch failed, falling back to local match:", err);
+  const serverJson = await postJsonWithShortTimeout(
+    "/api/ai/recommendations",
+    { query: userQuery, catalog },
+    9000
+  );
+  if (serverJson?.success && serverJson?.data) {
+    return { ...serverJson.data, source: serverJson.source };
   }
 
-  const queryLower = userQuery
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-  const keywords = queryLower.split(/\s+/).filter((w) => w.length > 2);
+  // Enhanced local Spanish semantic + synonym recommender (for EdgeOne / APK / offline)
+  const queryNorm = normalizeCompare(userQuery);
+  const rawTokens = queryNorm.split(/\s+/).filter((w) => w.length >= 2);
+  const expanded = new Set<string>(rawTokens);
+
+  for (const tok of rawTokens) {
+    for (const [key, syns] of Object.entries(MOOD_SYNONYMS)) {
+      if (tok === key || tok.includes(key) || key.includes(tok)) {
+        expanded.add(key);
+        syns.forEach((s) => expanded.add(normalizeCompare(s)));
+      }
+    }
+  }
+
+  const wantsMusic =
+    /\b(musica|cancion|escuchar|mp3|audio|playlist|estudiar|fiesta|relax|remix|ost)\b/.test(
+      queryNorm
+    );
+  const wantsSeries = /\b(serie|temporada|episodio|maraton|dorama|anime)\b/.test(queryNorm);
+  const wantsMovie = /\b(pelicula|peli|cine|film|movie|noche|ver algo corto)\b/.test(queryNorm);
 
   const scored = catalog.map((c) => {
     let score = 0;
-    const text = `${c.title} ${c.artist || ""} ${c.description || ""} ${c.category} ${c.year || ""} ${(c.tags || []).join(" ")}`
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
-    keywords.forEach((kw) => {
-      if (text.includes(kw)) score += 1;
-    });
+    const titleNorm = normalizeCompare(c.title);
+    const metaNorm = normalizeCompare(
+      `${c.artist || ""} ${c.album || ""} ${c.category} ${c.year || ""} ${(c.tags || []).join(" ")} ${c.description || ""}`
+    );
+
+    if (titleNorm.includes(queryNorm) && queryNorm.length >= 3) score += 12;
+
+    for (const kw of expanded) {
+      if (kw.length < 2) continue;
+      if (titleNorm.includes(kw)) score += 4;
+      else if (metaNorm.includes(kw)) score += rawTokens.includes(kw) ? 2.5 : 1.4;
+    }
+
+    if (wantsMusic && c.type === "music") score += 3;
+    if (wantsSeries && c.type === "series") score += 3;
+    if (wantsMovie && c.type === "movie") score += 3;
+    if (c.isFeatured && score > 0) score += 0.6;
+
     return { id: c.id, score };
   });
 
   scored.sort((a, b) => b.score - a.score);
-  const bestMatches = scored.filter((s) => s.score > 0).slice(0, 6);
+  const bestMatches = scored.filter((s) => s.score > 0).slice(0, 8);
   const finalIds =
     bestMatches.length > 0
       ? bestMatches.map((m) => m.id)
-      : catalog.slice(0, 4).map((c) => c.id);
+      : catalog.slice(0, 6).map((c) => c.id);
 
   return {
-    recommendationText: `Basado en lo que buscas ("${userQuery}"), seleccionamos estos títulos para ti:`,
+    recommendationText:
+      bestMatches.length > 0
+        ? `Basado en "${userQuery}", estas son las mejores opciones de StreamFlow para ti:`
+        : `No hubo una coincidencia literal para "${userQuery}", pero te sugerimos estos destacados:`,
     matchedItemIds: finalIds,
+    source: "catalog-smart",
   };
 }

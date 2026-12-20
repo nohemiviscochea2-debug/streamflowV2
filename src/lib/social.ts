@@ -154,17 +154,25 @@ export async function sendFriendRequest(target: PublicProfile): Promise<void> {
       ? user.photoURL
       : "";
 
-  await setDoc(doc(db, "friend_requests", reqId), {
-    fromUid: user.uid,
-    toUid: target.uid,
-    fromName,
-    fromPhotoURL,
-    fromFriendCode: formatUserPublicId(user.uid),
-    toName: (target.displayName || "Usuario").slice(0, 60),
-    toPhotoURL: target.photoURL && target.photoURL.length <= 250000 ? target.photoURL : "",
-    status: "pending",
-    createdAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(doc(db, "friend_requests", reqId), {
+      fromUid: user.uid,
+      toUid: target.uid,
+      fromName,
+      fromPhotoURL,
+      fromFriendCode: formatUserPublicId(user.uid),
+      toName: (target.displayName || "Usuario").slice(0, 60),
+      toPhotoURL: target.photoURL && target.photoURL.length <= 250000 ? target.photoURL : "",
+      status: "pending",
+      createdAt: serverTimestamp(),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+      throw new Error("Tu cuenta está temporalmente restringida en el chat y solicitudes.");
+    }
+    throw err;
+  }
 }
 
 export async function acceptFriendRequest(req: FriendRequest): Promise<void> {
@@ -382,13 +390,21 @@ export async function sendTextMessage(otherUid: string, text: string): Promise<v
 
   const chatId = await ensureChatDoc(otherUid, clean);
   const msgRef = doc(collection(db, "chats", chatId, "messages"));
-  await setDoc(msgRef, {
-    senderId: user.uid,
-    kind: "text",
-    text: clean,
-    reactions: {},
-    createdAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(msgRef, {
+      senderId: user.uid,
+      kind: "text",
+      text: clean,
+      reactions: {},
+      createdAt: serverTimestamp(),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+      throw new Error("Tu cuenta está temporalmente restringida para enviar mensajes en el chat.");
+    }
+    throw err;
+  }
 }
 
 export async function sendSharedContentMessage(
@@ -418,14 +434,22 @@ export async function sendSharedContentMessage(
 
   const chatId = await ensureChatDoc(otherUid, preview);
   const msgRef = doc(collection(db, "chats", chatId, "messages"));
-  await setDoc(msgRef, {
-    senderId: user.uid,
-    kind: "share_content",
-    text,
-    sharedContent,
-    reactions: {},
-    createdAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(msgRef, {
+      senderId: user.uid,
+      kind: "share_content",
+      text,
+      sharedContent,
+      reactions: {},
+      createdAt: serverTimestamp(),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+      throw new Error("Tu cuenta está temporalmente restringida para compartir títulos en el chat.");
+    }
+    throw err;
+  }
 }
 
 export async function markChatRead(chatId: string): Promise<void> {

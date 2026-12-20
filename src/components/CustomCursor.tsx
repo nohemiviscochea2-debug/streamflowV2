@@ -71,11 +71,23 @@ export default function CustomCursor() {
     let overIframe = false;
     let rafId = 0;
 
+    let accentRgb = "239, 68, 68";
+    const readAccentRgb = () => {
+      const val = getComputedStyle(document.documentElement)
+        .getPropertyValue("--aura-accent-rgb")
+        .trim();
+      if (val) accentRgb = val;
+      haloEl.style.background = `radial-gradient(circle, rgba(${accentRgb}, 0.28) 0%, rgba(${accentRgb}, 0.06) 45%, transparent 72%)`;
+      dotEl.style.backgroundColor = `rgb(${accentRgb})`;
+      dotEl.style.boxShadow = `0 0 12px rgba(${accentRgb}, 0.95)`;
+    };
+    readAccentRgb();
+
     const applyVisuals = () => {
       const showCursor = visible && !overIframe;
       dotEl.style.opacity = showCursor ? (overText ? "0.2" : "1") : "0";
       ringEl.style.opacity = showCursor ? (overText ? "0.14" : "1") : "0";
-      haloEl.style.opacity = showCursor && !overText ? (hovering ? "0.42" : "0.18") : "0";
+      haloEl.style.opacity = showCursor && !overText ? (hovering ? "0.48" : "0.22") : "0";
 
       const dotScale = pressed ? 0.55 : hovering ? 1.35 : 1;
       const ringScale = pressed ? 0.72 : hovering ? 1.55 : 1;
@@ -85,17 +97,17 @@ export default function CustomCursor() {
       haloEl.style.transform = `translate3d(${haloX}px, ${haloY}px, 0) translate(-50%, -50%) scale(${hovering ? 1.25 : 1})`;
 
       if (pressed) {
-        ringEl.style.borderColor = "rgba(255, 255, 255, 0.95)";
-        ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
-        ringEl.style.boxShadow = "0 0 22px rgba(255, 255, 255, 0.35)";
+        ringEl.style.borderColor = `rgba(${accentRgb}, 0.95)`;
+        ringEl.style.backgroundColor = `rgba(${accentRgb}, 0.16)`;
+        ringEl.style.boxShadow = `0 0 22px rgba(${accentRgb}, 0.42)`;
       } else if (hovering) {
-        ringEl.style.borderColor = "rgba(255, 255, 255, 0.85)";
-        ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
-        ringEl.style.boxShadow = "0 0 20px rgba(255, 255, 255, 0.25)";
+        ringEl.style.borderColor = `rgba(${accentRgb}, 0.85)`;
+        ringEl.style.backgroundColor = `rgba(${accentRgb}, 0.09)`;
+        ringEl.style.boxShadow = `0 0 20px rgba(${accentRgb}, 0.30)`;
       } else {
-        ringEl.style.borderColor = "rgba(212, 212, 216, 0.45)";
-        ringEl.style.backgroundColor = "rgba(255, 255, 255, 0.02)";
-        ringEl.style.boxShadow = "0 0 12px rgba(255, 255, 255, 0.08)";
+        ringEl.style.borderColor = `rgba(${accentRgb}, 0.48)`;
+        ringEl.style.backgroundColor = `rgba(${accentRgb}, 0.03)`;
+        ringEl.style.boxShadow = `0 0 12px rgba(${accentRgb}, 0.14)`;
       }
     };
 
@@ -163,10 +175,15 @@ export default function CustomCursor() {
       pressed = false;
     };
 
+    const onThemeChange = () => {
+      window.requestAnimationFrame(readAccentRgb);
+    };
+
     rafId = window.requestAnimationFrame(tick);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("auracine_theme_changed", onThemeChange);
     document.addEventListener("mouseleave", onDocumentLeave);
     window.addEventListener("blur", onWindowBlur);
 
@@ -175,6 +192,7 @@ export default function CustomCursor() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("auracine_theme_changed", onThemeChange);
       document.removeEventListener("mouseleave", onDocumentLeave);
       window.removeEventListener("blur", onWindowBlur);
       document.documentElement.removeAttribute("data-custom-cursor");
@@ -192,39 +210,35 @@ export default function CustomCursor() {
       {ripples.map((r) => (
         <div
           key={r.id}
-          className="cursor-ripple fixed top-0 left-0 h-10 w-10 rounded-full border border-white/60"
+          className="cursor-ripple fixed top-0 left-0 h-10 w-10 rounded-full border accent-border"
           style={{ left: r.x, top: r.y }}
         />
       ))}
 
-      {/* Soft ambient silver halo following gently */}
+      {/* Soft ambient accent halo following gently */}
       <div
         ref={haloRef}
         className="fixed top-0 left-0 h-20 w-20 rounded-full will-change-transform transition-opacity duration-200"
         style={{
           opacity: 0,
-          background:
-            "radial-gradient(circle, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.04) 45%, transparent 72%)",
         }}
       />
 
-      {/* Smooth trailing silver outer ring */}
+      {/* Smooth trailing outer ring */}
       <div
         ref={ringRef}
         className="fixed top-0 left-0 h-8 w-8 rounded-full border will-change-transform transition-[opacity,border-color,background-color,box-shadow] duration-150 ease-out"
         style={{
           opacity: 0,
-          borderColor: "rgba(212, 212, 216, 0.45)",
         }}
       />
 
-      {/* Precision white center dot */}
+      {/* Precision center dot */}
       <div
         ref={dotRef}
-        className="fixed top-0 left-0 h-1.5 w-1.5 rounded-full bg-white will-change-transform transition-opacity duration-100 ease-out"
+        className="fixed top-0 left-0 h-1.5 w-1.5 rounded-full will-change-transform transition-[opacity,background-color,box-shadow] duration-150 ease-out"
         style={{
           opacity: 0,
-          boxShadow: "0 0 10px rgba(255, 255, 255, 0.95)",
         }}
       />
     </div>

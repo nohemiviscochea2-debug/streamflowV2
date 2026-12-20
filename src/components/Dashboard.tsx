@@ -24,6 +24,7 @@ import {
 } from "recharts";
 import { ContentItem } from "@/src/types";
 import { parseImageUrl } from "@/src/lib/utils";
+import { useAccentTheme } from "@/src/lib/theme";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 
@@ -84,6 +85,7 @@ export default function Dashboard({
   onSelectItem,
   onNavigateToCatalog,
 }: DashboardProps) {
+  const { meta: accentMeta } = useAccentTheme();
   const stats = useMemo(() => {
     const totalTitles = content.length;
     const movieCount = content.filter((c) => c.type === "movie").length;
@@ -290,8 +292,8 @@ export default function Dashboard({
               >
                 <defs>
                   <linearGradient id="growthTotalGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ffffff" stopOpacity={0.34} />
-                    <stop offset="95%" stopColor="#ffffff" stopOpacity={0.0} />
+                    <stop offset="5%" stopColor={accentMeta.hex} stopOpacity={0.38} />
+                    <stop offset="95%" stopColor={accentMeta.hex} stopOpacity={0.0} />
                   </linearGradient>
                   <linearGradient id="growthMusicGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#a1a1aa" stopOpacity={0.22} />
@@ -312,11 +314,11 @@ export default function Dashboard({
                 <Area
                   type="monotone"
                   dataKey="Catálogo Total"
-                  stroke="#ffffff"
+                  stroke={accentMeta.hex}
                   strokeWidth={2.5}
                   fillOpacity={1}
                   fill="url(#growthTotalGrad)"
-                  activeDot={{ r: 6, fill: "#ffffff", stroke: "#000000", strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: accentMeta.hex, stroke: "#000000", strokeWidth: 2 }}
                 />
                 <Area
                   type="monotone"

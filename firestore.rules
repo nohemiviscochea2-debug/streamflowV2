@@ -18,8 +18,12 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Dual-admin helper requiring verified email
-    function isAdmin() {
+    function adminKeyFromEmail(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    // Verified super-administrators (can manage delegated admins)
+    function isSuperAdmin() {
       return isVerifiedUser()
         && ('email' in request.auth.token)
         && request.auth.token.email is string
@@ -27,6 +31,20 @@ service cloud.firestore {
           request.auth.token.email.lower() == "nohemiviscochea2@gmail.com" ||
           request.auth.token.email.lower() == "yornnielmartinez230@gmail.com"
         );
+    }
+
+    // Dual super-admins OR delegated admins authorized in /app_admins
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/app_admins/$(adminKeyFromEmail(request.auth.token.email)))
+      );
+    }
+
+    function isNotChatBanned() {
+      return isSignedIn() && !exists(/databases/$(database)/documents/chat_bans/$(request.auth.uid));
     }
 
     function isValidContent(data) {
@@ -73,6 +91,7 @@ service cloud.firestore {
         && (!('adultAgeVerified' in data) || data.adultAgeVerified is bool)
         && (!('adultBirthYear' in data) || (data.adultBirthYear is number && data.adultBirthYear >= 1900 && data.adultBirthYear <= 2020))
         && (!('adultPinHash' in data) || (data.adultPinHash is string && data.adultPinHash.size() <= 160))
+        && (!('accentTheme' in data) || data.accentTheme in ['red', 'blue', 'purple', 'silver'])
         && data.updatedAt == request.time;
     }
 
@@ -167,7 +186,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
-          'dataSaverEnabled',
+          'dataSaverEnabled', 'accentTheme',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
           'updatedAt'
         ]);
@@ -176,7 +195,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
-          'dataSaverEnabled',
+          'dataSaverEnabled', 'accentTheme',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
           'updatedAt'
         ]);
@@ -217,7 +236,7 @@ service cloud.firestore {
         request.auth.uid == resource.data.fromUid ||
         request.auth.uid == resource.data.toUid
       );
-      allow create: if isSignedIn() && isValidId(requestId)
+      allow create: if isSignedIn() && isNotChatBanned() && isValidId(requestId)
         && request.resource.data.keys().hasAll(['fromUid', 'toUid', 'fromName', 'status', 'createdAt'])
         && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromPhotoURL', 'fromFriendCode', 'toName', 'toPhotoURL', 'status', 'createdAt', 'updatedAt'])
         && request.resource.data.fromUid == request.auth.uid
@@ -288,7 +307,7 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isSignedIn()
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants);
-        allow create: if isSignedIn() && isValidId(messageId)
+        allow create: if isSignedIn() && isNotChatBanned() && isValidId(messageId)
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
           && request.resource.data.keys().hasAll(['senderId', 'kind', 'text', 'createdAt'])
           && request.resource.data.keys().hasOnly(['senderId', 'kind', 'text', 'sharedContent', 'reactions', 'createdAt'])
@@ -322,6 +341,48 @@ service cloud.firestore {
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId', 'contentId', 'lastTime', 'duration', 'completed', 'lastEpisode', 'updatedAt']);
       allow delete: if isSignedIn() && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+    }
+
+    // Recoverable trash for deleted catalog items (admins only)
+    match /trash_content/{contentId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(contentId)
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 200
+        && request.resource.data.category is string && request.resource.data.category.size() >= 1 && request.resource.data.category.size() <= 80
+        && request.resource.data.type in ['movie', 'series', 'music']
+        && (!('deletedBy' in request.resource.data) || (request.resource.data.deletedBy is string && request.resource.data.deletedBy.size() <= 150))
+        && request.resource.data.deletedAt == request.time;
+      allow delete: if isAdmin() && isValidId(contentId);
+    }
+
+    // Delegated admins managed strictly by verified super-admins
+    match /app_admins/{adminKey} {
+      allow get: if isVerifiedUser() && (
+        isSuperAdmin() ||
+        (('email' in request.auth.token) && request.auth.token.email is string && adminKey == adminKeyFromEmail(request.auth.token.email))
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(adminKey)
+        && request.resource.data.keys().hasAll(['email', 'addedBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['email', 'addedBy', 'createdAt'])
+        && request.resource.data.email is string && request.resource.data.email.size() >= 5 && request.resource.data.email.size() <= 150
+        && request.resource.data.addedBy is string && request.resource.data.addedBy.size() <= 150
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(adminKey);
+    }
+
+    // Chat moderation bans (enforced on friend_requests & chats/*/messages)
+    match /chat_bans/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(userId)
+        && request.resource.data.keys().hasAll(['bannedBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['displayName', 'reason', 'bannedBy', 'createdAt'])
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60))
+        && (!('reason' in request.resource.data) || (request.resource.data.reason is string && request.resource.data.reason.size() <= 240))
+        && request.resource.data.bannedBy is string && request.resource.data.bannedBy.size() <= 150
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // Test connection document

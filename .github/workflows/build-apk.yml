@@ -53,7 +53,6 @@ jobs:
       - name: Build AuraCine Web Bundle
         env:
           VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
-          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY || '' }}
         run: npm run build
 
       - name: Initialize & Configure Capacitor Android (Phone + Tablet + TV)

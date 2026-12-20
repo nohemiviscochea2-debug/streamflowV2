@@ -79,7 +79,7 @@ export default function UserProfileMenu({
             className="w-6 h-6 rounded-full object-cover border border-white/30 shrink-0"
           />
         ) : (
-          <div className="w-6 h-6 rounded-full bg-white text-black text-[11px] font-black flex items-center justify-center shrink-0">
+          <div className="w-6 h-6 rounded-full accent-bg accent-fg text-[11px] font-black flex items-center justify-center shrink-0">
             {displayName.charAt(0).toUpperCase()}
           </div>
         )

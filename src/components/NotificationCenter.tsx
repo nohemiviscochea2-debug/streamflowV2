@@ -164,13 +164,13 @@ export default function NotificationCenter({
           className={cn(
             "relative flex items-center justify-center w-9 h-9 sm:w-9 sm:h-9 rounded-xl border transition-colors cursor-pointer",
             isOpen
-              ? "bg-white text-black border-white"
+              ? "accent-bg accent-fg border-white"
               : "bg-[#0d0d10] hover:bg-zinc-900 text-zinc-200 border-white/12"
           )}
         >
           <Bell className="w-4 h-4" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-white text-black text-[10px] font-mono tabular-nums font-black flex items-center justify-center border border-black">
+            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full accent-bg accent-fg text-[10px] font-mono tabular-nums font-black flex items-center justify-center border border-black">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
@@ -233,7 +233,7 @@ export default function NotificationCenter({
                     className={cn(
                       "px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
                       filter === t.id
-                        ? "bg-white text-black"
+                        ? "accent-bg accent-fg"
                         : "text-zinc-400 hover:text-white hover:bg-white/6"
                     )}
                   >
@@ -255,7 +255,7 @@ export default function NotificationCenter({
                   <button
                     type="button"
                     onClick={handleRequestPermission}
-                    className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 cursor-pointer"
+                    className="accent-btn text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 cursor-pointer"
                   >
                     Permitir
                   </button>
@@ -363,7 +363,7 @@ export default function NotificationCenter({
                         className={cn(
                           "px-2 py-1 rounded-md font-bold border transition-colors cursor-pointer whitespace-nowrap",
                           active
-                            ? "bg-white text-black border-white"
+                            ? "accent-bg accent-fg border-white"
                             : "bg-transparent border-white/12 text-zinc-500 hover:text-zinc-300"
                         )}
                       >
@@ -402,7 +402,7 @@ export default function NotificationCenter({
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-[9985] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/25 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
           >
-            <div className="w-9 h-9 rounded-xl bg-white text-black flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl accent-bg accent-fg flex items-center justify-center shrink-0">
               {liveToast.kind === "music" ? (
                 <Music className="w-4 h-4" />
               ) : liveToast.kind === "chat" ? (
@@ -426,7 +426,7 @@ export default function NotificationCenter({
                   if (toast.contentItem) onOpenContent(toast.contentItem);
                   else if (toast.kind === "chat") onOpenChatWith?.(toast.chatFriendUid);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black text-[11px] font-bold shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg accent-btn text-[11px] font-bold shrink-0 cursor-pointer"
               >
                 Abrir
               </button>
@@ -494,7 +494,7 @@ export default function NotificationCenter({
               <button
                 type="button"
                 onClick={handleRequestPermission}
-                className="px-4 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black text-xs font-bold cursor-pointer transition-colors"
+                className="px-4 py-1.5 rounded-lg accent-btn text-xs font-bold cursor-pointer transition-colors"
               >
                 Permitir notificaciones
               </button>

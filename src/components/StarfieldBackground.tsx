@@ -48,13 +48,22 @@ export default function StarfieldBackground() {
     let rafId = 0;
     let isPaused = document.hidden;
 
+    let accentRgb = "239, 68, 68";
+    const readAccentRgb = () => {
+      const val = getComputedStyle(document.documentElement)
+        .getPropertyValue("--aura-accent-rgb")
+        .trim();
+      if (val) accentRgb = val;
+    };
+    readAccentRgb();
+
     const tints = ["#ffffff", "#e4e4e7", "#d4d4d8", "#f4f4f5"];
 
     const initStars = () => {
       const isMobile = width < 768;
       const density = isMobile ? 0.00014 : 0.00016;
       const count = Math.min(isMobile ? 95 : 190, Math.max(48, Math.floor(width * height * density)));
-      stars = Array.from({ length: count }, () => ({
+      stars = Array.from({ length: count }, (_, idx) => ({
         x: Math.random() * width,
         y: Math.random() * height,
         radius: Math.random() < 0.14 ? 1.4 + Math.random() * 0.7 : 0.55 + Math.random() * 0.85,
@@ -62,7 +71,7 @@ export default function StarfieldBackground() {
         twinkleSpeed: 0.45 + Math.random() * 1.45,
         twinklePhase: Math.random() * Math.PI * 2,
         driftY: -0.02 - Math.random() * 0.06,
-        tint: tints[Math.floor(Math.random() * tints.length)],
+        tint: idx % 11 === 0 ? "__ACCENT__" : tints[Math.floor(Math.random() * tints.length)],
       }));
     };
 
@@ -116,7 +125,7 @@ export default function StarfieldBackground() {
         const alpha = s.baseAlpha * twinkle;
 
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = s.tint;
+        ctx.fillStyle = s.tint === "__ACCENT__" ? `rgba(${accentRgb}, 0.92)` : s.tint;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -145,13 +154,13 @@ export default function StarfieldBackground() {
           const tailY = shootingStar.y - (shootingStar.vy / norm) * shootingStar.length;
 
           const grad = ctx.createLinearGradient(shootingStar.x, shootingStar.y, tailX, tailY);
-          grad.addColorStop(0, `rgba(255, 255, 255, ${0.9 * fade})`);
-          grad.addColorStop(0.35, `rgba(212, 212, 216, ${0.42 * fade})`);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${0.92 * fade})`);
+          grad.addColorStop(0.32, `rgba(${accentRgb}, ${0.5 * fade})`);
           grad.addColorStop(1, "rgba(255, 255, 255, 0)");
 
           ctx.globalAlpha = 1;
           ctx.strokeStyle = grad;
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(shootingStar.x, shootingStar.y);
           ctx.lineTo(tailX, tailY);
@@ -187,8 +196,16 @@ export default function StarfieldBackground() {
       }
     };
 
+    const onThemeChange = () => {
+      window.requestAnimationFrame(() => {
+        readAccentRgb();
+        if (reducedMotion) drawFrame(0, false);
+      });
+    };
+
     resize();
     window.addEventListener("resize", resize);
+    window.addEventListener("auracine_theme_changed", onThemeChange);
     document.addEventListener("visibilitychange", onVisibility);
 
     if (!reducedMotion) {
@@ -198,6 +215,7 @@ export default function StarfieldBackground() {
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("auracine_theme_changed", onThemeChange);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);

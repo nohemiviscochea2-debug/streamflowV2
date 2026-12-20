@@ -32,6 +32,9 @@ import {
   CheckSquare,
   Square,
   Send,
+  Link2,
+  Users,
+  ExternalLink,
 } from "lucide-react";
 import {
   auth,
@@ -52,7 +55,6 @@ import {
   collection,
   addDoc,
   updateDoc,
-  deleteDoc,
   doc,
   serverTimestamp,
 } from "firebase/firestore";
@@ -62,6 +64,7 @@ import {
   deleteAnnouncement,
   subscribeToAnnouncements,
 } from "@/src/lib/announcements";
+import { moveItemToTrash } from "@/src/lib/adminTools";
 import {
   AppAnnouncement,
   ContentItem,
@@ -72,8 +75,18 @@ import {
   CoverSearchResult,
 } from "@/src/types";
 import { cn, parseImageUrl, compressImageFile } from "@/src/lib/utils";
-import { generateContentMetadata, searchRealCovers } from "@/src/lib/gemini";
+import {
+  CoverSourceFilter,
+  generateContentMetadata,
+  searchRealCovers,
+} from "@/src/lib/gemini";
 import Dashboard from "./Dashboard";
+import {
+  LinkCheckerTab,
+  MissingCoversTab,
+  TrashBackupTab,
+  UsersRolesTab,
+} from "./AdminExtraTabs";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 
@@ -93,9 +106,15 @@ const ALL_COUNTRY_CODES = SUPPORTED_COUNTRIES.map((c) => c.code);
 
 export default function AdminPanel() {
   const navigate = useNavigate();
-  const [activeAdminTab, setActiveAdminTab] = useState<"dashboard" | "catalog" | "announcements">(
-    "dashboard"
-  );
+  const [activeAdminTab, setActiveAdminTab] = useState<
+    | "dashboard"
+    | "catalog"
+    | "missing"
+    | "trash"
+    | "users"
+    | "links"
+    | "announcements"
+  >("dashboard");
   const [content, setContent] = useState<ContentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -130,12 +149,17 @@ export default function AdminPanel() {
   const [availableCountries, setAvailableCountries] =
     useState<string[]>(ALL_COUNTRY_CODES);
 
-  // Real Cover Finder State
+  // Real Cover Finder State (Hybrid Browser + Server AI)
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [coverSearching, setCoverSearching] = useState(false);
   const [coverResults, setCoverResults] = useState<CoverSearchResult[]>([]);
   const [coverQueryUsed, setCoverQueryUsed] = useState("");
+  const [coverQueryInput, setCoverQueryInput] = useState("");
+  const [coverSourceFilter, setCoverSourceFilter] = useState<CoverSourceFilter>("all");
+  const [coverOriginLabel, setCoverOriginLabel] = useState<"hybrid" | "browser" | "server" | null>(null);
   const [coverSearchError, setCoverSearchError] = useState<string | null>(null);
+  const [aiSources, setAiSources] = useState<{ title: string; url: string }[]>([]);
+  const [aiSourceBadge, setAiSourceBadge] = useState<string | null>(null);
 
   const [deletingItem, setDeletingItem] = useState<{
     id: string;
@@ -285,26 +309,35 @@ export default function AdminPanel() {
     setIsEditingId(null);
   };
 
-  const handleFindRealCovers = async (queryOverride?: string) => {
+  const handleFindRealCovers = async (
+    queryOverride?: string,
+    filterOverride?: CoverSourceFilter
+  ) => {
     const q = (queryOverride ?? title).trim();
     if (!q) {
       showToast("Escribe primero el título para buscar portadas reales.", "error");
       return;
     }
+    const activeFilter = filterOverride ?? coverSourceFilter;
     setCoverModalOpen(true);
     setCoverSearching(true);
     setCoverSearchError(null);
     setCoverQueryUsed(q);
+    setCoverQueryInput(q);
     try {
-      const { results, queryUsed } = await searchRealCovers(
+      const { results, queryUsed, source } = await searchRealCovers(
         q,
         type,
-        isCustomCategory ? customCategoryInput : category
+        isCustomCategory ? customCategoryInput : category,
+        activeFilter
       );
       setCoverResults(results);
       setCoverQueryUsed(queryUsed || q);
+      setCoverOriginLabel(source);
       if (results.length === 0) {
-        setCoverSearchError("No se encontraron portadas para ese título. Prueba con otro nombre o en inglés.");
+        setCoverSearchError(
+          "No se encontraron portadas para ese título. Prueba con el nombre original/en inglés o cambia el filtro de fuente."
+        );
       }
     } catch (err: any) {
       setCoverResults([]);
@@ -314,16 +347,18 @@ export default function AdminPanel() {
     }
   };
 
-  const handleGenerateWithAI = async () => {
+  const handleGenerateWithAI = async (alsoOpenCovers = false) => {
     if (!title.trim()) {
       showToast(
-        "Escribe primero el título para autocompletar con Gemini IA.",
+        "Escribe primero el título para autocompletar con IA.",
         "error"
       );
       return;
     }
 
     setIsGeneratingAI(true);
+    setAiSources([]);
+    setAiSourceBadge(null);
     try {
       const meta = await generateContentMetadata(title.trim());
       if (meta) {
@@ -342,11 +377,36 @@ export default function AdminPanel() {
           setCustomCategoryInput(meta.category);
         }
         setType(meta.type);
-        showToast("Sinopsis, categoría, año y etiquetas completados con IA", "success");
+        setAiSources(Array.isArray(meta.sources) ? meta.sources : []);
+        const badge =
+          meta.source === "gemini-grounded"
+            ? "IA + Google Search"
+            : meta.source === "catalog-browser"
+            ? "Catálogos reales (EdgeOne)"
+            : meta.source === "gemini-helium"
+            ? "Gemini IA"
+            : "Básico";
+        setAiSourceBadge(badge);
+
+        if (meta.coverCandidates && meta.coverCandidates.length > 0) {
+          setCoverResults(meta.coverCandidates);
+          setCoverQueryUsed(meta.suggestedPosterKeyword || meta.title || title.trim());
+          setCoverQueryInput(meta.suggestedPosterKeyword || meta.title || title.trim());
+          if (!posterUrl.trim()) {
+            setPosterUrl(meta.coverCandidates[0].url);
+          }
+          if (alsoOpenCovers) {
+            setCoverModalOpen(true);
+          }
+        } else if (alsoOpenCovers) {
+          void handleFindRealCovers(meta.suggestedPosterKeyword || meta.title || title.trim());
+        }
+
+        showToast(`Ficha completada (${badge})`, "success");
       }
     } catch (err: any) {
       console.error("AI Generation error:", err);
-      showToast(err?.message || "No se pudo conectar con Gemini AI", "error");
+      showToast(err?.message || "No se pudo consultar IA ni catálogos", "error");
     } finally {
       setIsGeneratingAI(false);
     }
@@ -690,9 +750,12 @@ export default function AdminPanel() {
         );
         return;
       }
-      await deleteDoc(doc(db, "content", deletingItem.id));
+      const targetItem = content.find((c) => c.id === deletingItem.id);
+      if (targetItem) {
+        await moveItemToTrash(targetItem);
+      }
       if (isEditingId === deletingItem.id) resetForm();
-      showToast(`"${deletingItem.title}" eliminado del catálogo`, "success");
+      showToast(`"${deletingItem.title}" movido a la Papelera`, "success");
       setDeletingItem(null);
     } catch (error) {
       console.error("Delete error:", error);
@@ -779,8 +842,11 @@ export default function AdminPanel() {
     if (selectedIds.length === 0) return;
     setIsBulkRunning(true);
     try {
-      await Promise.all(selectedIds.map((id) => deleteDoc(doc(db, "content", id))));
-      showToast(`${selectedIds.length} títulos eliminados del catálogo.`, "success");
+      const targets = content.filter((c) => selectedIds.includes(c.id));
+      for (const item of targets) {
+        await moveItemToTrash(item);
+      }
+      showToast(`${targets.length} títulos movidos a la Papelera.`, "success");
       setSelectedIds([]);
     } catch (err) {
       showToast(getFirestoreErrorMessage(err), "error");
@@ -993,55 +1059,60 @@ export default function AdminPanel() {
         </div>
       )}
 
-      {/* Navigation Tabs: Dashboard vs Catalog vs Broadcasts */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-2">
-        <div className="flex items-center gap-1.5 p-1 bg-[#0a0a0c] border border-white/10 rounded-2xl overflow-x-auto">
-          <button
-            onClick={() => setActiveAdminTab("dashboard")}
-            className={cn(
-              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
-              activeAdminTab === "dashboard"
-                ? "bg-white text-black"
-                : "text-zinc-400 hover:text-white hover:bg-white/6"
-            )}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>Resumen</span>
-          </button>
-
-          <button
-            onClick={() => setActiveAdminTab("catalog")}
-            className={cn(
-              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
-              activeAdminTab === "catalog"
-                ? "bg-white text-black"
-                : "text-zinc-400 hover:text-white hover:bg-white/6"
-            )}
-          >
-            <Film className="w-4 h-4" />
-            <span>Catálogo</span>
-            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-black/15 tabular-nums">
-              {content.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveAdminTab("announcements")}
-            className={cn(
-              "flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer whitespace-nowrap",
-              activeAdminTab === "announcements"
-                ? "bg-white text-black"
-                : "text-zinc-400 hover:text-white hover:bg-white/6"
-            )}
-          >
-            <Megaphone className="w-4 h-4" />
-            <span>Avisos APK</span>
-            {announcements.length > 0 && (
-              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-black/15 tabular-nums">
-                {announcements.length}
-              </span>
-            )}
-          </button>
+      {/* Navigation Tabs: Full Admin Suite */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-2">
+        <div className="flex items-center gap-1 p-1 bg-[#0a0a0c] border border-white/10 rounded-2xl overflow-x-auto max-w-full">
+          {(
+            [
+              { id: "dashboard", label: "Resumen", icon: BarChart3 },
+              { id: "catalog", label: "Catálogo", icon: Film, count: content.length },
+              {
+                id: "missing",
+                label: "Sin portada",
+                icon: Sparkles,
+                count: content.filter(
+                  (c) => !c.posterUrl?.trim() || !c.description || c.description.trim().length < 24
+                ).length,
+              },
+              { id: "trash", label: "Papelera", icon: Trash2 },
+              { id: "users", label: "Usuarios", icon: Users },
+              { id: "links", label: "Enlaces", icon: Link2 },
+              {
+                id: "announcements",
+                label: "Avisos APK",
+                icon: Megaphone,
+                count: announcements.length || undefined,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeAdminTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveAdminTab(tab.id)}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap",
+                  active
+                    ? "accent-btn"
+                    : "text-zinc-400 hover:text-white hover:bg-white/6"
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+                {"count" in tab && typeof tab.count === "number" && (
+                  <span
+                    className={cn(
+                      "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md tabular-nums",
+                      active ? "bg-black/20" : "bg-white/8 text-zinc-300"
+                    )}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {activeAdminTab !== "catalog" && (
@@ -1050,10 +1121,10 @@ export default function AdminPanel() {
               resetForm();
               setActiveAdminTab("catalog");
             }}
-            className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+            className="accent-btn text-xs font-bold px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Publicar Nuevo Contenido</span>
+            <span>Publicar Nuevo</span>
           </button>
         )}
       </div>
@@ -1063,6 +1134,25 @@ export default function AdminPanel() {
           content={content}
           onSelectItem={(item) => handleEdit(item)}
           onNavigateToCatalog={() => setActiveAdminTab("catalog")}
+        />
+      ) : activeAdminTab === "missing" ? (
+        <MissingCoversTab
+          content={content}
+          showToast={showToast}
+          onEditItem={(item) => handleEdit(item)}
+        />
+      ) : activeAdminTab === "trash" ? (
+        <TrashBackupTab content={content} showToast={showToast} />
+      ) : activeAdminTab === "users" ? (
+        <UsersRolesTab
+          isSuperAdmin={Boolean(permDiag?.isSuperAdmin)}
+          showToast={showToast}
+        />
+      ) : activeAdminTab === "links" ? (
+        <LinkCheckerTab
+          content={content}
+          showToast={showToast}
+          onEditItem={(item) => handleEdit(item)}
         />
       ) : activeAdminTab === "announcements" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1099,7 +1189,7 @@ export default function AdminPanel() {
                     className={cn(
                       "py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors",
                       annKind === k.id
-                        ? "bg-white text-black border-white"
+                        ? "accent-bg accent-fg border-white"
                         : "bg-black text-zinc-400 border-white/12 hover:text-white"
                     )}
                   >
@@ -1271,22 +1361,54 @@ export default function AdminPanel() {
 
               {/* Title & Category + Gemini */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
                     Título *
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleGenerateWithAI}
-                    disabled={isGeneratingAI || !title.trim()}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider bg-white hover:bg-zinc-200 disabled:opacity-40 text-black px-3 py-1 rounded-lg transition-all shadow-md cursor-pointer"
-                  >
-                    <Sparkles
-                      className={cn("w-3.5 h-3.5", isGeneratingAI && "animate-spin")}
-                    />
-                    {isGeneratingAI ? "Generando..." : "Autocompletar con IA"}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateWithAI(false)}
+                      disabled={isGeneratingAI || !title.trim()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider bg-white/10 hover:bg-white/18 border border-white/15 disabled:opacity-40 text-white px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+                    >
+                      <Sparkles
+                        className={cn("w-3.5 h-3.5 accent-text", isGeneratingAI && "animate-spin")}
+                      />
+                      {isGeneratingAI ? "Buscando..." : "Autocompletar IA"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateWithAI(true)}
+                      disabled={isGeneratingAI || !title.trim()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider accent-btn disabled:opacity-40 px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>IA + Portada</span>
+                    </button>
+                  </div>
                 </div>
+                {(aiSourceBadge || aiSources.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {aiSourceBadge && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md accent-soft border">
+                        Fuente: {aiSourceBadge}
+                      </span>
+                    )}
+                    {aiSources.slice(0, 3).map((s) => (
+                      <a
+                        key={s.url}
+                        href={s.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 hover:text-white bg-white/6 px-2 py-0.5 rounded-md truncate max-w-[180px]"
+                      >
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">{s.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <input
@@ -1441,7 +1563,7 @@ export default function AdminPanel() {
                       type="button"
                       onClick={() => void handleFindRealCovers()}
                       disabled={!title.trim()}
-                      className="bg-white hover:bg-zinc-200 disabled:opacity-40 text-black text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+                      className="accent-btn disabled:opacity-40 text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       <Search className="w-3.5 h-3.5" />
                       <span>Buscar portadas reales</span>
@@ -1539,7 +1661,7 @@ export default function AdminPanel() {
                       className={cn(
                         "px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border",
                         availableCountries.length === ALL_COUNTRY_CODES.length
-                          ? "bg-white text-black border-white"
+                          ? "accent-bg accent-fg border-white"
                           : "bg-zinc-900 text-zinc-400 border-white/10 hover:text-white"
                       )}
                     >
@@ -1551,7 +1673,7 @@ export default function AdminPanel() {
                       className={cn(
                         "px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer border",
                         availableCountries.length < ALL_COUNTRY_CODES.length
-                          ? "bg-white text-black border-white"
+                          ? "accent-bg accent-fg border-white"
                           : "bg-zinc-900 text-zinc-400 border-white/10 hover:text-white"
                       )}
                     >
@@ -1824,7 +1946,7 @@ export default function AdminPanel() {
                 className={cn(
                   "px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border",
                   catalogFilter === "all"
-                    ? "bg-white text-black border-white"
+                    ? "accent-bg accent-fg border-white"
                     : "bg-black text-zinc-400 border-white/12 hover:text-white"
                 )}
               >
@@ -1881,7 +2003,7 @@ export default function AdminPanel() {
                     type="button"
                     disabled={isBulkRunning}
                     onClick={() => void handleBulkFeature(true)}
-                    className="px-2.5 py-1 rounded-lg bg-white text-black text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    className="px-2.5 py-1 rounded-lg accent-bg accent-fg text-[11px] font-bold cursor-pointer disabled:opacity-50"
                   >
                     + Hero
                   </button>
@@ -2050,7 +2172,7 @@ export default function AdminPanel() {
         </div>
       )}
 
-      {/* Real Cover Finder Gallery Modal */}
+      {/* Real Cover Finder Gallery Modal (Hybrid EdgeOne + Server AI) */}
       {coverModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/88 backdrop-blur-md flex items-center justify-center p-4"
@@ -2058,31 +2180,96 @@ export default function AdminPanel() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[85vh] bg-[#0a0a0c] border border-white/14 rounded-3xl overflow-hidden shadow-2xl flex flex-col"
+            className="w-full max-w-4xl max-h-[88vh] bg-[#0a0a0c] border border-white/14 rounded-3xl overflow-hidden shadow-2xl flex flex-col"
           >
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-black text-white">
-                  Elegir portada real
-                </h3>
-                <p className="text-xs text-zinc-400">
-                  Resultados para "{coverQueryUsed}"
-                </p>
+            <div className="px-5 py-4 border-b border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-white flex items-center gap-2">
+                    <span>Elegir portada real</span>
+                    {coverOriginLabel && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md accent-soft border">
+                        {coverOriginLabel === "hybrid"
+                          ? "Navegador + IA"
+                          : coverOriginLabel === "server"
+                          ? "Servidor IA"
+                          : "Directo en navegador"}
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-xs text-zinc-400 truncate">
+                    Resultados para "{coverQueryUsed}"
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCoverModalOpen(false)}
+                  className="w-8 h-8 rounded-full bg-white/8 hover:bg-white/16 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setCoverModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/8 hover:bg-white/16 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleFindRealCovers(coverQueryInput);
+                  }}
+                  className="flex-1 flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={coverQueryInput}
+                    onChange={(e) => setCoverQueryInput(e.target.value)}
+                    placeholder="Busca en español o inglés..."
+                    className="flex-1 bg-black border border-white/12 focus:border-white/40 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={coverSearching || !coverQueryInput.trim()}
+                    className="accent-btn px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Buscar</span>
+                  </button>
+                </form>
+
+                <div className="flex items-center gap-1 bg-black border border-white/10 rounded-xl p-1 overflow-x-auto">
+                  {(
+                    [
+                      ["all", "Todas"],
+                      ["cinema", "Cine/TV"],
+                      ["anime", "Anime"],
+                      ["music", "Música"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setCoverSourceFilter(id);
+                        void handleFindRealCovers(coverQueryInput || title, id);
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all",
+                        coverSourceFilter === id
+                          ? "accent-btn"
+                          : "text-zinc-400 hover:text-white"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
               {coverSearching ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-400 text-xs">
-                  <RefreshCw className="w-7 h-7 text-white animate-spin" />
-                  <span>Buscando portadas en TVMaze, iTunes, Jikan y Deezer...</span>
+                  <RefreshCw className="w-7 h-7 accent-text animate-spin" />
+                  <span>Consultando Wikipedia, TVMaze, Jikan, iTunes y Deezer...</span>
                 </div>
               ) : coverSearchError && coverResults.length === 0 ? (
                 <div className="py-14 text-center space-y-3">
@@ -2100,17 +2287,25 @@ export default function AdminPanel() {
                         setCoverModalOpen(false);
                         showToast(`Portada seleccionada (${res.source})`, "success");
                       }}
-                      className="group text-left rounded-2xl overflow-hidden bg-black border border-white/10 hover:border-white/50 transition-all cursor-pointer flex flex-col"
+                      className="group text-left rounded-2xl overflow-hidden bg-black border border-white/10 accent-ring-hover transition-all cursor-pointer flex flex-col"
                     >
-                      <div className="relative aspect-[2/3] w-full bg-zinc-950 overflow-hidden">
+                      <div
+                        className={cn(
+                          "relative w-full bg-zinc-950 overflow-hidden",
+                          res.aspect === "square" ? "aspect-square" : "aspect-[2/3]"
+                        )}
+                      >
                         <img
-                          src={res.url}
+                          src={res.thumbnailUrl || res.url}
                           alt={res.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                         <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-bold text-zinc-200">
                           {res.source}
+                        </span>
+                        <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-bold text-zinc-300">
+                          {res.aspect === "square" ? "Cuadrada" : "Vertical"}
                         </span>
                       </div>
                       <div className="p-2.5 space-y-0.5">
@@ -2131,18 +2326,18 @@ export default function AdminPanel() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* Move to Trash Confirmation Modal */}
       {deletingItem && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-[#0a0a0c] border border-white/14 rounded-3xl p-6 shadow-2xl space-y-5">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+              <div className="w-12 h-12 rounded-2xl accent-soft border flex items-center justify-center shrink-0">
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-lg font-black text-white">¿Eliminar título?</h3>
+                <h3 className="text-lg font-black text-white">¿Mover a la papelera?</h3>
                 <p className="text-zinc-400 text-xs">
-                  Esta acción no se puede deshacer.
+                  Podrás restaurarlo desde la pestaña Papelera cuando quieras.
                 </p>
               </div>
             </div>
@@ -2166,17 +2361,17 @@ export default function AdminPanel() {
                 type="button"
                 disabled={isDeleting}
                 onClick={confirmDelete}
-                className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-red-600 hover:bg-red-700 flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl text-xs font-bold accent-btn flex items-center gap-2 cursor-pointer"
               >
                 {isDeleting ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Eliminando...</span>
+                    <span>Moviendo...</span>
                   </>
                 ) : (
                   <>
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Sí, eliminar</span>
+                    <span>Mover a papelera</span>
                   </>
                 )}
               </button>

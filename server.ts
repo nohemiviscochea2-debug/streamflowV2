@@ -18,16 +18,141 @@ const SIGNING_SECRET =
   process.env.MEDIA_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
 const TOKEN_TTL_MS = 1000 * 60 * 30; // 30 minutes
 
-app.use(
+const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
+  "https://streamflow.edgeone.dev",
+  "https://www.streamflow.edgeone.dev",
+  "https://localhost",
+  "capacitor://localhost",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+
+function normalizeOriginString(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "capacitor:") {
+      return null;
+    }
+    return parsed.protocol === "capacitor:"
+      ? `${parsed.protocol}//${parsed.host}`
+      : parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function getAllowedOriginsSet(): Set<string> {
+  const allowed = new Set<string>(DEFAULT_ALLOWED_ORIGINS);
+  const envList = (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((v) => normalizeOriginString(v))
+    .filter((v): v is string => Boolean(v));
+  envList.forEach((o) => allowed.add(o));
+
+  if (process.env.APP_URL) {
+    const appOrigin = normalizeOriginString(process.env.APP_URL);
+    if (appOrigin) allowed.add(appOrigin);
+  }
+  return allowed;
+}
+
+function isAllowedOrigin(origin: string | undefined, reqHost?: string): boolean {
+  if (!origin) return false;
+  const normalized = normalizeOriginString(origin);
+  if (!normalized) return false;
+
+  const allowed = getAllowedOriginsSet();
+  if (allowed.has(normalized)) return true;
+
+  try {
+    const parsed = new URL(normalized);
+    // Allow same-origin requests matching the server host header
+    if (reqHost && parsed.host.toLowerCase() === reqHost.toLowerCase()) {
+      return true;
+    }
+    // Allow AI Studio preview deployments
+    if (parsed.protocol === "https:" && /^ais-[a-z0-9-]+\.run\.app$/i.test(parsed.hostname)) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function resolveRequestOrigin(req: Request): string | null {
+  const reqHost = typeof req.headers.host === "string" ? req.headers.host : undefined;
+  const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+  if (originHeader) {
+    return isAllowedOrigin(originHeader, reqHost) ? originHeader : null;
+  }
+
+  const refererHeader = typeof req.headers.referer === "string" ? req.headers.referer.trim() : "";
+  if (refererHeader) {
+    const refOrigin = normalizeOriginString(refererHeader);
+    if (refOrigin && isAllowedOrigin(refOrigin, reqHost)) {
+      return refOrigin;
+    }
+    return null;
+  }
+
+  // Same-origin browser navigation/fetch without Origin header
+  if (req.headers["sec-fetch-site"] === "same-origin" && reqHost) {
+    return `https://${reqHost}`;
+  }
+  return null;
+}
+
+app.use((req, res, next) => {
+  res.setHeader("Vary", "Origin");
+  const reqHost = typeof req.headers.host === "string" ? req.headers.host : undefined;
   cors({
-    origin: "*",
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, false);
+        return;
+      }
+      callback(null, isAllowedOrigin(origin, reqHost));
+    },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "Range"],
     exposedHeaders: ["Content-Range", "Accept-Ranges", "Content-Length", "Content-Type"],
-  })
-);
+  })(req, res, next);
+});
 
 app.use(express.json({ limit: "10mb" }));
+
+function requireAllowedOrigin(req: Request, res: Response, next: () => void) {
+  // Signed stream requests are fetched directly by <video>/<audio> elements which may omit Origin
+  if (req.path === "/stream" && typeof req.query?.token === "string" && req.query.token.length > 0) {
+    next();
+    return;
+  }
+  if (req.method === "OPTIONS") {
+    const allowed = resolveRequestOrigin(req);
+    if (!allowed) {
+      res.status(403).json({ error: "Origen no autorizado." });
+      return;
+    }
+    next();
+    return;
+  }
+  const hasOriginOrReferer = Boolean(req.headers.origin || req.headers.referer);
+  const allowed = resolveRequestOrigin(req);
+  if (allowed) {
+    next();
+    return;
+  }
+  // Block unauthorized cross-origin or unverified external requests
+  if (hasOriginOrReferer || req.baseUrl === "/api/ai") {
+    res.status(403).json({ error: "Origen no autorizado." });
+    return;
+  }
+  next();
+}
+
+app.use("/api/ai", requireAllowedOrigin);
+app.use("/api/media", requireAllowedOrigin);
 
 // Security headers for iframe & privacy hardening
 app.use((_req, res, next) => {
@@ -543,7 +668,153 @@ app.get("/api/media/stream", async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Real Cover Poster Finder (TVMaze, iTunes, Jikan, Deezer) — Zero Paid Key
+// SSRF-Safe Broken Link Checker for Admin Panel
+// ---------------------------------------------------------------------------
+
+app.post("/api/media/check-link", async (req: Request, res: Response) => {
+  const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+  const mediaType: "video" | "audio" | "image" =
+    req.body?.mediaType === "audio"
+      ? "audio"
+      : req.body?.mediaType === "image"
+      ? "image"
+      : "video";
+
+  if (!rawUrl) {
+    res.json({ status: "broken", detail: "Enlace vacío" });
+    return;
+  }
+
+  let candidate = rawUrl;
+  const iframeSrcMatch = candidate.match(/<iframe[^>]+src=["']([^"']+)["']/i);
+  if (iframeSrcMatch) {
+    candidate = iframeSrcMatch[1].trim();
+  }
+
+  if (candidate.startsWith("data:image/")) {
+    res.json({ status: "ok", detail: "Imagen incrustada válida" });
+    return;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      res.json({ status: "broken", detail: "Protocolo no soportado" });
+      return;
+    }
+    if (isPrivateOrBlockedHost(parsed.hostname)) {
+      res.json({ status: "broken", detail: "Host privado o bloqueado" });
+      return;
+    }
+  } catch {
+    res.json({ status: "broken", detail: "Formato de URL inválido" });
+    return;
+  }
+
+  // Known embed/iframe players frequently block automated HEAD probes; classify honestly
+  if (
+    mediaType !== "image" &&
+    (isLikelyEmbedUrl(candidate) ||
+      /youtu\.?be|vimeo\.com|dailymotion\.com|ok\.ru|drive\.google\.com/i.test(parsed.hostname))
+  ) {
+    res.json({ status: "embed", detail: `Reproductor externo (${parsed.hostname})` });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    let upstream = await fetch(candidate, {
+      method: "HEAD",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "*/*",
+      },
+      redirect: "follow",
+      signal: controller.signal,
+    });
+
+    if (upstream.status === 405 || upstream.status === 403 || upstream.status === 400) {
+      upstream = await fetch(candidate, {
+        method: "GET",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Range: "bytes=0-0",
+          Accept: "*/*",
+        },
+        redirect: "follow",
+        signal: controller.signal,
+      });
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // ignore
+      }
+    }
+
+    const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+
+    if (upstream.status === 404 || upstream.status === 410 || upstream.status >= 500) {
+      res.json({
+        status: "broken",
+        httpStatus: upstream.status,
+        contentType: ct,
+        detail: `Error HTTP ${upstream.status}`,
+      });
+      return;
+    }
+
+    if (upstream.status === 401 || upstream.status === 403 || upstream.status === 429) {
+      res.json({
+        status: "warning",
+        httpStatus: upstream.status,
+        contentType: ct,
+        detail: `Protegido o restringido (HTTP ${upstream.status})`,
+      });
+      return;
+    }
+
+    if (mediaType === "image" && ct && !ct.includes("image")) {
+      res.json({
+        status: "broken",
+        httpStatus: upstream.status,
+        contentType: ct,
+        detail: `No es imagen (${ct.split(";")[0]})`,
+      });
+      return;
+    }
+
+    if (mediaType !== "image" && ct.includes("text/html")) {
+      res.json({
+        status: "warning",
+        httpStatus: upstream.status,
+        contentType: ct,
+        detail: "Devuelve página HTML (verifica si requiere embed)",
+      });
+      return;
+    }
+
+    res.json({
+      status: "ok",
+      httpStatus: upstream.status,
+      contentType: ct.split(";")[0] || undefined,
+      detail: `OK (HTTP ${upstream.status})`,
+    });
+  } catch (err: any) {
+    res.json({
+      status: "warning",
+      detail: err?.name === "AbortError" ? "Tiempo agotado al verificar" : "No se pudo verificar desde servidor",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Real Cover Poster Finder (TVMaze, iTunes, Jikan, Deezer, Wikipedia)
 // ---------------------------------------------------------------------------
 
 interface CoverResultItem {
@@ -579,6 +850,95 @@ function isSafeExternalImageUrl(raw: unknown): raw is string {
   }
 }
 
+function normalizeServerText(text: string): string {
+  return (text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanServerQuery(raw: string): string {
+  let q = raw.trim().replace(/[\[\(][^\]\)]*[\]\)]/g, " ");
+  q = q.replace(
+    /\b(4k|uhd|hdr|1080p|720p|hd|fhd|latino|castellano|sub|subtitulado|mp3|flac|official|oficial|video|audio|lyric|lyrics|remastered|pelicula|completa|temporada\s*\d+|season\s*\d+)\b/gi,
+    " "
+  );
+  q = q.replace(/\s{2,}/g, " ").trim();
+  return q.length >= 2 ? q : raw.trim();
+}
+
+function scoreServerCover(
+  item: CoverResultItem,
+  query: string,
+  resolvedType: "movie" | "series" | "music" | "anime"
+): number {
+  const qNorm = normalizeServerText(query);
+  const tNorm = normalizeServerText(item.title);
+  let score = 0;
+  if (tNorm === qNorm) score += 100;
+  else if (tNorm.startsWith(qNorm)) score += 75;
+  else if (tNorm.includes(qNorm)) score += 52;
+  else {
+    const qTokens = qNorm.split(" ").filter((t) => t.length >= 2);
+    const cTokens = new Set(tNorm.split(" ").filter((t) => t.length >= 2));
+    const hits = qTokens.filter((t) => cTokens.has(t)).length;
+    if (qTokens.length > 0) score += Math.round((hits / qTokens.length) * 45);
+  }
+  if (resolvedType === "music" && item.aspect === "square") score += 15;
+  if (resolvedType !== "music" && item.aspect === "portrait") score += 15;
+  if (resolvedType === "anime" && item.source === "Jikan") score += 16;
+  if (resolvedType === "series" && item.source === "TVMaze") score += 12;
+  if (resolvedType === "movie" && item.source === "iTunes") score += 12;
+  return score;
+}
+
+function extractJsonObject(rawText: string): any | null {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Strip markdown code fences if model returned fenced JSON with search grounding
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) {
+      try {
+        return JSON.parse(fenced[1].trim());
+      } catch {
+        // continue
+      }
+    }
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function extractInteractionSources(interaction: any): { title: string; url: string }[] {
+  const out: { title: string; url: string }[] = [];
+  const seen = new Set<string>();
+  const outputs = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
+  for (const part of outputs) {
+    if (part?.type !== "text" || !Array.isArray(part.annotations)) continue;
+    for (const a of part.annotations) {
+      if (a?.type === "url_citation" && typeof a.url === "string" && !seen.has(a.url)) {
+        seen.add(a.url);
+        out.push({ title: String(a.title || a.url), url: a.url });
+      }
+    }
+  }
+  return out.slice(0, 6);
+}
+
 async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -586,7 +946,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any 
     const res = await fetch(url, {
       method: "GET",
       headers: {
-        "User-Agent": "StreamFlow-AuraCine/1.3",
+        "User-Agent": "StreamFlow-AuraCine/1.4",
         Accept: "application/json",
       },
       signal: controller.signal,
@@ -608,7 +968,7 @@ async function searchItunesCovers(
     media === "music" ? "song" : media === "tvShow" ? "tvSeason" : "movie";
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
     query
-  )}&entity=${entity}&limit=8`;
+  )}&entity=${entity}&limit=10&country=mx`;
   const data = await fetchJsonWithTimeout(url);
   if (!Array.isArray(data?.results)) return [];
 
@@ -640,7 +1000,7 @@ async function searchTvmazeCovers(query: string): Promise<CoverResultItem[]> {
   const data = await fetchJsonWithTimeout(url);
   if (!Array.isArray(data)) return [];
   const results: CoverResultItem[] = [];
-  for (const entry of data.slice(0, 6)) {
+  for (const entry of data.slice(0, 8)) {
     const show = entry?.show;
     const orig = show?.image?.original || show?.image?.medium;
     if (!isSafeExternalImageUrl(orig)) continue;
@@ -659,7 +1019,7 @@ async function searchTvmazeCovers(query: string): Promise<CoverResultItem[]> {
 }
 
 async function searchJikanCovers(query: string): Promise<CoverResultItem[]> {
-  const url = `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(query)}&limit=6&sfw=true`;
+  const url = `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(query)}&limit=8&sfw=true`;
   const data = await fetchJsonWithTimeout(url, 5500);
   if (!Array.isArray(data?.data)) return [];
   const results: CoverResultItem[] = [];
@@ -684,7 +1044,7 @@ async function searchJikanCovers(query: string): Promise<CoverResultItem[]> {
 }
 
 async function searchDeezerCovers(query: string): Promise<CoverResultItem[]> {
-  const url = `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=6`;
+  const url = `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=8`;
   const data = await fetchJsonWithTimeout(url);
   if (!Array.isArray(data?.data)) return [];
   const results: CoverResultItem[] = [];
@@ -704,38 +1064,107 @@ async function searchDeezerCovers(query: string): Promise<CoverResultItem[]> {
   return results;
 }
 
+async function searchWikipediaCovers(query: string): Promise<CoverResultItem[]> {
+  const searchUrl = `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+    query
+  )}&srlimit=3&format=json`;
+  const searchData = await fetchJsonWithTimeout(searchUrl, 4000);
+  const hits: any[] = Array.isArray(searchData?.query?.search) ? searchData.query.search : [];
+  if (hits.length === 0) return [];
+  const results: CoverResultItem[] = [];
+  await Promise.all(
+    hits.slice(0, 2).map(async (hit) => {
+      const pageTitle = String(hit?.title || "").trim();
+      if (!pageTitle) return;
+      const summary = await fetchJsonWithTimeout(
+        `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(pageTitle)}`,
+        4000
+      );
+      const imgUrl = summary?.originalimage?.source || summary?.thumbnail?.source;
+      if (
+        isSafeExternalImageUrl(imgUrl) &&
+        /\.(jpe?g|png|webp)(\?|$)/i.test(imgUrl) &&
+        !imgUrl.includes("svg")
+      ) {
+        results.push({
+          url: imgUrl,
+          thumbnailUrl: isSafeExternalImageUrl(summary?.thumbnail?.source)
+            ? summary.thumbnail.source
+            : imgUrl,
+          title: String(summary?.title || pageTitle),
+          subtitle: "Wikipedia ES",
+          source: "Wikipedia",
+          aspect: "portrait",
+        });
+      }
+    })
+  );
+  return results;
+}
+
 async function runCoverQueries(
   query: string,
-  contentType: "movie" | "series" | "music" | "anime"
+  contentType: "movie" | "series" | "music" | "anime",
+  sourceFilter = "all"
 ): Promise<CoverResultItem[]> {
   const tasks: Promise<CoverResultItem[]>[] = [];
-  if (contentType === "music") {
+  if (sourceFilter === "music" || (sourceFilter === "all" && contentType === "music")) {
     tasks.push(searchItunesCovers(query, "music"), searchDeezerCovers(query));
+  } else if (sourceFilter === "anime") {
+    tasks.push(searchJikanCovers(query), searchTvmazeCovers(query));
+  } else if (sourceFilter === "cinema") {
+    tasks.push(
+      searchItunesCovers(query, "movie"),
+      searchItunesCovers(query, "tvShow"),
+      searchTvmazeCovers(query),
+      searchWikipediaCovers(query)
+    );
   } else if (contentType === "anime") {
-    tasks.push(searchJikanCovers(query), searchTvmazeCovers(query), searchItunesCovers(query, "tvShow"));
+    tasks.push(
+      searchJikanCovers(query),
+      searchTvmazeCovers(query),
+      searchItunesCovers(query, "tvShow"),
+      searchWikipediaCovers(query)
+    );
   } else if (contentType === "series") {
-    tasks.push(searchTvmazeCovers(query), searchItunesCovers(query, "tvShow"), searchJikanCovers(query));
+    tasks.push(
+      searchTvmazeCovers(query),
+      searchItunesCovers(query, "tvShow"),
+      searchJikanCovers(query),
+      searchWikipediaCovers(query)
+    );
   } else {
-    tasks.push(searchItunesCovers(query, "movie"), searchTvmazeCovers(query), searchJikanCovers(query));
+    tasks.push(
+      searchItunesCovers(query, "movie"),
+      searchTvmazeCovers(query),
+      searchJikanCovers(query),
+      searchWikipediaCovers(query)
+    );
   }
 
   const settled = await Promise.all(tasks);
   const flat = settled.flat();
   const seen = new Set<string>();
-  const deduped: CoverResultItem[] = [];
+  const scored: { item: CoverResultItem; score: number }[] = [];
   for (const item of flat) {
-    if (!seen.has(item.url)) {
-      seen.add(item.url);
-      deduped.push(item);
-    }
+    const cleanUrl = item.url.replace(/^http:/, "https:");
+    if (seen.has(cleanUrl)) continue;
+    seen.add(cleanUrl);
+    scored.push({
+      item: { ...item, url: cleanUrl },
+      score: scoreServerCover(item, query, contentType),
+    });
   }
-  return deduped.slice(0, 16);
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 20).map((s) => s.item);
 }
 
 app.post("/api/media/search-covers", async (req: Request, res: Response) => {
   const rawTitle = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const rawType = typeof req.body?.type === "string" ? req.body.type.toLowerCase() : "movie";
   const category = typeof req.body?.category === "string" ? req.body.category.toLowerCase() : "";
+  const sourceFilter =
+    typeof req.body?.sourceFilter === "string" ? req.body.sourceFilter.toLowerCase() : "all";
 
   if (!rawTitle || rawTitle.length > 180) {
     res.status(400).json({ error: "Escribe un título válido para buscar portadas." });
@@ -751,40 +1180,33 @@ app.post("/api/media/search-covers", async (req: Request, res: Response) => {
       ? "series"
       : "movie";
 
-  try {
-    let results = await runCoverQueries(rawTitle, resolvedType);
-    let normalizedQuery = rawTitle;
+  const cleanedTitle = cleanServerQuery(rawTitle);
 
-    // If few results, ask Gemini Helium for the official English/international title
-    if (results.length < 3) {
+  try {
+    let results = await runCoverQueries(cleanedTitle, resolvedType, sourceFilter);
+    let normalizedQuery = cleanedTitle;
+
+    // If few results, ask Gemini Helium for the official international title using Google Search grounding
+    if (results.length < 4) {
       const ai = getSharedGeminiClient();
       if (ai) {
         try {
           const interaction = await ai.interactions.create({
             model: "gemini-helium",
-            input: `Convierte este título de ${resolvedType} en su nombre oficial más conocido para buscar su portada internacional: "${rawTitle}". Responde en JSON.`,
+            input: `Encuentra el título oficial más conocido en inglés o idioma original para buscar la portada real de "${rawTitle}" (tipo: ${resolvedType}). Responde ÚNICAMENTE con un JSON válido: {"query":"título oficial corto"}`,
+            tools: [{ type: "google_search" }],
             store: false,
-            generation_config: { thinking_level: "minimal" },
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: {
-                type: "object",
-                properties: {
-                  query: { type: "string", description: "Título oficial corto en inglés o idioma original." },
-                },
-                required: ["query"],
-              },
-            },
+            generation_config: { thinking_level: "low" },
           });
-          const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+          const parsed = extractJsonObject(interaction.output_text || "");
           if (
+            parsed &&
             typeof parsed.query === "string" &&
             parsed.query.trim() &&
-            parsed.query.trim().toLowerCase() !== rawTitle.toLowerCase()
+            parsed.query.trim().toLowerCase() !== cleanedTitle.toLowerCase()
           ) {
             normalizedQuery = parsed.query.trim();
-            const extra = await runCoverQueries(normalizedQuery, resolvedType);
+            const extra = await runCoverQueries(normalizedQuery, resolvedType, sourceFilter);
             const seen = new Set(results.map((r) => r.url));
             extra.forEach((item) => {
               if (!seen.has(item.url)) {
@@ -792,7 +1214,11 @@ app.post("/api/media/search-covers", async (req: Request, res: Response) => {
                 results.push(item);
               }
             });
-            results = results.slice(0, 16);
+            results = results
+              .map((item) => ({ item, score: scoreServerCover(item, normalizedQuery, resolvedType) }))
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 20)
+              .map((x) => x.item);
           }
         } catch {
           // Ignore normalization failures; keep direct hits
@@ -812,7 +1238,7 @@ app.post("/api/media/search-covers", async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// AI Metadata & Recommendations Routes (Interactions API + gemini-helium)
+// Grounded AI Metadata & Recommendations Routes (Interactions API + gemini-helium)
 // ---------------------------------------------------------------------------
 
 function generateSmartFallbackMetadata(rawTitle: string) {
@@ -912,44 +1338,6 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
 
   if (ai) {
     try {
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        system_instruction:
-          "Eres un catalogador experto de cine, series, anime y música para StreamFlow · AuraCine. Responde siempre en español con datos reales y sin spoilers mayores.",
-        input: `Analiza el título "${titleQuery}" y devuelve su ficha estructurada con título oficial, sinopsis breve en español (máximo 2 párrafos cortos), categoría exacta, tipo (movie, series o music), año de estreno (solo 4 dígitos si se conoce), etiquetas y palabra clave en inglés para buscar portada.`,
-        store: false,
-        generation_config: { thinking_level: "low" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              title: { type: "string" },
-              description: { type: "string" },
-              category: {
-                type: "string",
-                enum: [
-                  "Movies",
-                  "Series",
-                  "Música",
-                  "Anime",
-                  "Doramas",
-                  "Documentales",
-                  "Animación",
-                ],
-              },
-              type: { type: "string", enum: ["movie", "series", "music"] },
-              year: { type: "string" },
-              tags: { type: "array", items: { type: "string" } },
-              suggestedPosterKeyword: { type: "string" },
-            },
-            required: ["title", "description", "category", "type", "tags"],
-          },
-        },
-      });
-
-      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
       const validCategories = [
         "Movies",
         "Series",
@@ -959,6 +1347,61 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
         "Documentales",
         "Animación",
       ];
+
+      // Use Google Search grounding for real, up-to-date catalog accuracy
+      let interaction: any;
+      let isGrounded = false;
+      try {
+        interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction:
+            "Eres el catalogador experto de StreamFlow · AuraCine. Usa Google Search para verificar el título oficial, año real, categoría exacta y sinopsis real en español (sin spoilers mayores). Responde ÚNICAMENTE con un objeto JSON válido sin texto extra.",
+          input: `Verifica en catálogos reales el título "${titleQuery}" y devuelve un JSON con exactamente estas claves:
+{
+  "title": "título oficial más conocido en español o internacional",
+  "description": "sinopsis real en español, 2 a 4 oraciones sin spoilers",
+  "category": "uno de: Movies | Series | Música | Anime | Doramas | Documentales | Animación",
+  "type": "uno de: movie | series | music",
+  "year": "año real de estreno de 4 dígitos o cadena vacía",
+  "tags": ["entre 3 y 6 etiquetas o géneros reales en español"],
+  "suggestedPosterKeyword": "título oficial exacto en inglés o idioma original para buscar su portada"
+}`,
+          tools: [{ type: "google_search" }],
+          store: false,
+          generation_config: { thinking_level: "low" },
+        });
+        isGrounded = true;
+      } catch {
+        // Fallback to strict structured JSON if search tool is unavailable
+        interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction:
+            "Eres un catalogador experto de cine, series, anime y música para StreamFlow · AuraCine. Responde siempre en español con datos reales y sin spoilers mayores.",
+          input: `Analiza el título "${titleQuery}" y devuelve su ficha estructurada con título oficial, sinopsis breve real en español, categoría exacta, tipo (movie, series o music), año de estreno (4 dígitos), etiquetas y palabra clave oficial en inglés para buscar portada.`,
+          store: false,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                description: { type: "string" },
+                category: { type: "string", enum: validCategories },
+                type: { type: "string", enum: ["movie", "series", "music"] },
+                year: { type: "string" },
+                tags: { type: "array", items: { type: "string" } },
+                suggestedPosterKeyword: { type: "string" },
+              },
+              required: ["title", "description", "category", "type", "tags"],
+            },
+          },
+        });
+      }
+
+      const parsed = extractJsonObject(interaction?.output_text || "") || {};
+      const sources = isGrounded ? extractInteractionSources(interaction) : [];
       const category = validCategories.includes(parsed.category) ? parsed.category : "Movies";
       const type: "movie" | "series" | "music" =
         parsed.type === "music" || category === "Música"
@@ -970,19 +1413,32 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
           ? "series"
           : "movie";
 
+      const posterKeyword = String(parsed.suggestedPosterKeyword || parsed.title || titleQuery)
+        .trim()
+        .slice(0, 120);
+      const coverType: "movie" | "series" | "music" | "anime" =
+        type === "music" ? "music" : category === "Anime" ? "anime" : type;
+
+      const coverCandidates = await runCoverQueries(posterKeyword, coverType).catch(() => []);
+
       res.json({
         success: true,
-        source: "gemini-helium",
+        source: isGrounded ? "gemini-grounded" : "gemini-helium",
         data: {
           title: String(parsed.title || titleQuery).slice(0, 200),
           description: String(parsed.description || "").slice(0, 3000),
           category,
           type,
-          year: typeof parsed.year === "string" && /^\d{4}$/.test(parsed.year.trim()) ? parsed.year.trim() : "",
+          year:
+            typeof parsed.year === "string" && /^\d{4}$/.test(parsed.year.trim())
+              ? parsed.year.trim()
+              : "",
           tags: Array.isArray(parsed.tags)
             ? parsed.tags.filter((t: unknown): t is string => typeof t === "string").slice(0, 10)
-            : ["Cine"],
-          suggestedPosterKeyword: String(parsed.suggestedPosterKeyword || titleQuery).slice(0, 120),
+            : [category],
+          suggestedPosterKeyword: posterKeyword,
+          sources,
+          coverCandidates,
         },
       });
       return;
@@ -1006,7 +1462,7 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
   }
 
   const queryClean = String(userQuery).trim().slice(0, 240);
-  const catalogItems = Array.isArray(catalog) ? catalog.slice(0, 120) : [];
+  const catalogItems = Array.isArray(catalog) ? catalog.slice(0, 140) : [];
   const ai = getSharedGeminiClient();
 
   if (ai && catalogItems.length > 0) {
@@ -1018,19 +1474,19 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
         type: String(c.type || ""),
         year: c.year ? String(c.year) : undefined,
         artist: c.artist ? String(c.artist) : undefined,
-        tags: Array.isArray(c.tags) ? c.tags.slice(0, 5) : [],
-        description: String(c.description || "").slice(0, 110),
+        tags: Array.isArray(c.tags) ? c.tags.slice(0, 6) : [],
+        description: String(c.description || "").slice(0, 140),
       }));
 
       const interaction = await ai.interactions.create({
         model: "gemini-helium",
         system_instruction:
-          "Eres el recomendador inteligente de StreamFlow · AuraCine. SOLO recomienda títulos cuyos IDs estén exactamente en el catálogo proporcionado. Responde en español, cercano y conciso.",
+          "Eres el recomendador inteligente de StreamFlow · AuraCine. Analiza la intención, estado de ánimo, género, idioma o tipo (película, serie, anime, dorama, música) y devuelve SOLO IDs exactos del catálogo proporcionado, ordenados del más relevante al menos relevante. Responde en español, natural y breve.",
         input: `El usuario busca: "${queryClean}".\nCatálogo real disponible:\n${JSON.stringify(
           compactCatalog
         )}`,
         store: false,
-        generation_config: { thinking_level: "low" },
+        generation_config: { thinking_level: "medium" },
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -1045,18 +1501,21 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
         },
       });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      const parsed = extractJsonObject(interaction.output_text || "") || {};
       const validIds = new Set(compactCatalog.map((c) => c.id));
       const matched = Array.isArray(parsed.matchedItemIds)
-        ? parsed.matchedItemIds.filter((id: unknown): id is string => typeof id === "string" && validIds.has(id)).slice(0, 8)
+        ? parsed.matchedItemIds
+            .filter((id: unknown): id is string => typeof id === "string" && validIds.has(id))
+            .slice(0, 8)
         : [];
 
       res.json({
         success: true,
         source: "gemini-helium",
         data: {
-          recommendationText:
-            String(parsed.recommendationText || "Estas opciones encajan muy bien con lo que buscas."),
+          recommendationText: String(
+            parsed.recommendationText || "Estas opciones encajan muy bien con lo que buscas."
+          ),
           matchedItemIds: matched,
         },
       });
@@ -1066,18 +1525,16 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
     }
   }
 
-  const queryLower = queryClean
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+  const queryLower = normalizeServerText(queryClean);
   const keywords = queryLower.split(/\s+/).filter((w: string) => w.length > 2);
 
   const scored = catalogItems.map((c: any) => {
     let score = 0;
-    const text = `${c.title} ${c.artist || ""} ${c.description || ""} ${c.category} ${c.year || ""} ${(c.tags || []).join(" ")}`
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
+    const text = normalizeServerText(
+      `${c.title} ${c.artist || ""} ${c.description || ""} ${c.category} ${c.year || ""} ${(
+        c.tags || []
+      ).join(" ")}`
+    );
     keywords.forEach((kw: string) => {
       if (text.includes(kw)) score += 1;
     });
@@ -1085,11 +1542,11 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
   });
 
   scored.sort((a: any, b: any) => b.score - a.score);
-  const bestMatches = scored.filter((s: any) => s.score > 0).slice(0, 6);
+  const bestMatches = scored.filter((s: any) => s.score > 0).slice(0, 8);
   const matchedItemIds =
     bestMatches.length > 0
       ? bestMatches.map((m: any) => m.id)
-      : catalogItems.slice(0, 4).map((c: any) => c.id);
+      : catalogItems.slice(0, 6).map((c: any) => c.id);
 
   res.json({
     success: true,
@@ -1109,8 +1566,8 @@ async function startServer() {
 
   if (!isProd) {
     app.use((req, res, next) => {
-      if (req.url.startsWith("/src/") || req.url === "/" || req.url.endsWith(".html")) {
-        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      if (req.url === "/" || req.url.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-cache");
       }
       next();
     });

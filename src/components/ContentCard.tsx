@@ -189,7 +189,7 @@ function ContentCard({
             {/* Center Hover Play/Listen Button */}
             {!isAdultBlurred && (
               <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-200">
-                <div className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center shadow-2xl ring-2 ring-white/40 transform scale-90 group-hover:scale-100 transition-transform duration-200">
+                <div className="w-12 h-12 rounded-full accent-bg accent-fg flex items-center justify-center shadow-2xl ring-2 ring-white/30 transform scale-90 group-hover:scale-100 transition-transform duration-200">
                   {isMusic ? (
                     <Music className="w-5 h-5" />
                   ) : (
@@ -239,7 +239,7 @@ function ContentCard({
                   className={cn(
                     "w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer backdrop-blur-md shadow-md active:scale-90",
                     isBookmarked
-                      ? "bg-white text-black hover:bg-zinc-200"
+                      ? "accent-btn"
                       : "bg-black/75 text-zinc-300 hover:text-white hover:bg-black/95 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 border border-white/20"
                   )}
                 >

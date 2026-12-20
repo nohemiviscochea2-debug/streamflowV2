@@ -1,9 +1,11 @@
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db, handleFirestoreError, OperationType } from "@/src/lib/firebase";
+import { AccentTheme } from "@/src/types";
 
 export interface CloudUserProfile {
   displayName?: string;
   photoURL?: string;
+  accentTheme?: AccentTheme;
   favoriteIds?: string[];
   notificationsEnabled?: boolean;
   notificationPrefs?: {

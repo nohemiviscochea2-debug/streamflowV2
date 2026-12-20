@@ -322,7 +322,7 @@ export default function SearchCommandModal({
                   type="button"
                   disabled={aiLoading || !aiMood.trim()}
                   onClick={() => handleRunAI()}
-                  className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-zinc-200 disabled:opacity-40 text-black text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="px-3.5 py-1.5 rounded-xl accent-btn disabled:opacity-40 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   {aiLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -354,7 +354,7 @@ export default function SearchCommandModal({
                     className={cn(
                       "relative px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer shrink-0",
                       isActive
-                        ? "bg-white text-black border border-white"
+                        ? "accent-btn border accent-border"
                         : "text-zinc-400 hover:text-white hover:bg-white/8 border border-transparent"
                     )}
                   >

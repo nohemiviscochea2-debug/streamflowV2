@@ -11,19 +11,24 @@ import {
 import Home from "./components/Home";
 import CustomCursor from "./components/CustomCursor";
 import StarfieldBackground from "./components/StarfieldBackground";
-import "./lib/catalogCache";
+import BrandLogo from "./components/BrandLogo";
+import SplashLoader from "./components/SplashLoader";
+import { getCatalogSnapshot, subscribeToCatalog } from "./lib/catalogCache";
 import {
-  isAdminEmail,
+  isSuperAdminEmail,
+  checkIsCurrentUserAdmin,
+  invalidateDelegatedAdminCache,
   auth,
   getAuthErrorMessage,
 } from "./lib/firebase";
 import { invalidateUserProfileCache } from "./lib/userProfileSync";
+import { initAccentTheme, syncAccentThemeFromCloud } from "./lib/theme";
 import {
   completeGoogleBridgeInWebBrowser,
   signInOrLinkWithGoogleSmart,
 } from "./lib/nativeAuth";
 import { onIdTokenChanged, signOut, User } from "firebase/auth";
-import { LogIn, LogOut, ArrowLeft, Film, UserX, Copy, Check, ExternalLink } from "lucide-react";
+import { LogIn, LogOut, ArrowLeft, UserX, Copy, Check, ExternalLink } from "lucide-react";
 
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 
@@ -38,6 +43,37 @@ function AdminRoute({
 }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [adminCheck, setAdminCheck] = useState<{
+    loading: boolean;
+    allowed: boolean;
+  }>({ loading: true, allowed: false });
+
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setAdminCheck({ loading: false, allowed: false });
+      return;
+    }
+    if (isSuperAdminEmail(user.email)) {
+      setAdminCheck({ loading: false, allowed: true });
+      return;
+    }
+    setAdminCheck({ loading: true, allowed: false });
+    checkIsCurrentUserAdmin(true)
+      .then((res) => {
+        if (active) {
+          setAdminCheck({ loading: false, allowed: res.isAdmin });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAdminCheck({ loading: false, allowed: false });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const login = async () => {
     try {
@@ -54,13 +90,13 @@ function AdminRoute({
 
   const logout = () => signOut(auth);
 
-  if (authLoading) {
+  if (authLoading || (user && adminCheck.loading)) {
     return (
       <div className="min-h-screen bg-transparent flex items-center justify-center relative z-10">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-10 h-10 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          <div className="w-10 h-10 border-2 accent-border border-t-transparent rounded-full animate-spin" />
           <span className="text-zinc-400 font-bold text-xs uppercase tracking-widest">
-            Verificando sesión...
+            Verificando permisos...
           </span>
         </div>
       </div>
@@ -71,8 +107,8 @@ function AdminRoute({
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-transparent text-white relative z-10">
         <div className="relative z-10 max-w-md w-full bg-[#0a0a0c]/95 backdrop-blur-xl border border-white/12 p-8 rounded-3xl shadow-2xl text-center space-y-6">
-          <div className="w-16 h-16 bg-white/6 border border-white/15 rounded-2xl flex items-center justify-center mx-auto text-white">
-            <Film className="w-8 h-8" />
+          <div className="mx-auto flex justify-center">
+            <BrandLogo size="lg" />
           </div>
 
           <div className="space-y-2">
@@ -94,7 +130,7 @@ function AdminRoute({
             <button
               onClick={login}
               disabled={isSigningIn}
-              className="w-full flex items-center justify-center gap-3 bg-white hover:bg-zinc-200 text-black py-3.5 px-6 rounded-2xl font-bold text-sm transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="w-full flex items-center justify-center gap-3 accent-btn py-3.5 px-6 rounded-2xl font-bold text-sm transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
               {isSigningIn ? "Iniciando sesión..." : "Iniciar con Google"}
@@ -112,7 +148,7 @@ function AdminRoute({
     );
   }
 
-  const isAuthorized = isAdminEmail(user.email);
+  const isAuthorized = adminCheck.allowed;
 
   if (!isAuthorized) {
     return (
@@ -202,8 +238,8 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
   return (
     <div className="min-h-screen bg-transparent text-white flex items-center justify-center p-4 relative z-10">
       <div className="max-w-md w-full bg-[#0a0a0c]/95 backdrop-blur-xl border border-white/12 rounded-3xl p-7 shadow-2xl space-y-6 text-center">
-        <div className="w-16 h-16 mx-auto rounded-2xl overflow-hidden border border-white/20 bg-black flex items-center justify-center">
-          <img src="/pwa-192x192.png" alt="AuraCine" className="w-full h-full object-cover" />
+        <div className="mx-auto flex justify-center">
+          <BrandLogo size="lg" />
         </div>
 
         <div className="space-y-1.5">
@@ -332,13 +368,11 @@ function AppRoutes({
                 <header className="sticky top-0 z-40 bg-black/88 backdrop-blur-xl border-b border-white/10 px-4 md:px-8 py-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
                     <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-                      <div className="w-8 h-8 rounded-lg bg-white text-black flex items-center justify-center font-black text-xs tracking-tighter">
-                        SF
-                      </div>
+                      <BrandLogo size="sm" className="group-hover:scale-105 transition-transform" />
                       <span className="text-base sm:text-lg font-black tracking-tight text-white group-hover:text-zinc-200 transition-colors whitespace-nowrap">
                         StreamFlow
                       </span>
-                      <span className="text-xs text-zinc-400 font-semibold hidden sm:inline whitespace-nowrap">
+                      <span className="text-xs accent-text font-bold hidden sm:inline whitespace-nowrap">
                         · Admin
                       </span>
                     </Link>
@@ -370,7 +404,7 @@ function AppRoutes({
                   <Suspense
                     fallback={
                       <div className="min-h-[60vh] flex items-center justify-center">
-                        <div className="w-9 h-9 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <div className="w-9 h-9 border-2 accent-border border-t-transparent rounded-full animate-spin" />
                       </div>
                     }
                   >
@@ -409,8 +443,8 @@ class AppErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen bg-black text-white flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-[#0a0a0c] border border-white/12 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-white/6 border border-white/12 flex items-center justify-center text-white">
-              <Film className="w-7 h-7" />
+            <div className="mx-auto flex justify-center">
+              <BrandLogo size="lg" />
             </div>
             <div className="space-y-2">
               <h2 className="text-xl font-black text-white">Algo salió mal</h2>
@@ -436,13 +470,31 @@ export default function App() {
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   const [authLoading, setAuthLoading] = useState(true);
 
+  const [catalogReady, setCatalogReady] = useState<boolean>(() => {
+    const snap = getCatalogSnapshot();
+    return !snap.isLoading || snap.items.length > 0;
+  });
+
   useEffect(() => {
+    return subscribeToCatalog((state) => {
+      if (!state.isLoading || state.items.length > 0) {
+        setCatalogReady(true);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    initAccentTheme();
     let lastUid: string | null = null;
     const unsubscribe = onIdTokenChanged(auth, (u) => {
       const nextUid = u?.uid ?? null;
       if (lastUid !== nextUid) {
         invalidateUserProfileCache();
+        invalidateDelegatedAdminCache();
         lastUid = nextUid;
+        if (u) {
+          void syncAccentThemeFromCloud();
+        }
       }
       setUser(u);
       setAuthLoading(false);
@@ -452,12 +504,14 @@ export default function App() {
 
   const logout = () => {
     invalidateUserProfileCache();
+    invalidateDelegatedAdminCache();
     return signOut(auth);
   };
 
   return (
     <AppErrorBoundary>
       <div className="min-h-screen bg-black text-white relative">
+        <SplashLoader ready={catalogReady} />
         <StarfieldBackground />
         <CustomCursor />
         <Router>

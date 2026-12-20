@@ -23,6 +23,8 @@ export type ContentCategory =
 
 export type ContentType = "movie" | "series" | "music";
 
+export type AccentTheme = "red" | "blue" | "purple" | "silver";
+
 export interface ContentItem {
   id: string;
   title: string;
@@ -173,5 +175,25 @@ export interface AppAnnouncement {
   contentId?: string;
   posterUrl?: string;
   createdBy?: string;
+  createdAt: any;
+}
+
+export interface TrashContentItem extends ContentItem {
+  deletedAt: any;
+  deletedBy?: string;
+}
+
+export interface AppAdminDoc {
+  id: string;
+  email: string;
+  addedBy: string;
+  createdAt: any;
+}
+
+export interface ChatBanDoc {
+  uid: string;
+  displayName?: string;
+  reason?: string;
+  bannedBy: string;
   createdAt: any;
 }

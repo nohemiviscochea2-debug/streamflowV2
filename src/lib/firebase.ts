@@ -5,6 +5,9 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   Firestore,
+  doc,
+  getDoc,
+  getDocFromServer,
 } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 import firebaseConfig from "@/firebase-applet-config.json";
@@ -20,6 +23,7 @@ function createDbInstance(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -29,22 +33,88 @@ function createDbInstance(): Firestore {
 }
 
 export const db = createDbInstance();
+
+async function testConnection() {
+  if (typeof window === "undefined") return;
+  try {
+    await getDocFromServer(doc(db, "test", "connection"));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("the client is offline")) {
+      console.error("Please check your Firebase configuration or network connection.");
+    }
+  }
+}
+void testConnection();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope("email");
 googleProvider.addScope("profile");
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
-// Dual Authorized Administrator accounts
+// Immutable Dual Super-Administrator accounts (can manage delegated admins in /app_admins)
 export const ADMIN_EMAILS = [
   "nohemiviscochea2@gmail.com",
   "yornnielmartinez230@gmail.com",
 ] as const;
 
-export function isAdminEmail(email?: string | null): boolean {
+export function adminKeyFromEmail(email?: string | null): string {
+  if (!email) return "";
+  return email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
+}
+
+export function isSuperAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   const normalized = email.trim().toLowerCase();
   return ADMIN_EMAILS.some((admin) => admin.toLowerCase() === normalized);
+}
+
+export function isAdminEmail(email?: string | null): boolean {
+  return isSuperAdminEmail(email);
+}
+
+const delegatedAdminCache = new Map<string, { value: boolean; checkedAt: number }>();
+
+export function invalidateDelegatedAdminCache(email?: string | null): void {
+  if (email) {
+    delegatedAdminCache.delete(adminKeyFromEmail(email));
+  } else {
+    delegatedAdminCache.clear();
+  }
+}
+
+export async function checkIsCurrentUserAdmin(forceRefresh = false): Promise<{
+  isAdmin: boolean;
+  isSuperAdmin: boolean;
+  isDelegatedAdmin: boolean;
+}> {
+  const user = auth.currentUser;
+  const email = user?.email?.trim().toLowerCase() || "";
+  if (!user || !email) {
+    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
+  }
+
+  if (isSuperAdminEmail(email)) {
+    return { isAdmin: true, isSuperAdmin: true, isDelegatedAdmin: false };
+  }
+
+  const key = adminKeyFromEmail(email);
+  if (!key) {
+    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
+  }
+
+  const cached = delegatedAdminCache.get(key);
+  if (!forceRefresh && cached && Date.now() - cached.checkedAt < 60_000) {
+    return { isAdmin: cached.value, isSuperAdmin: false, isDelegatedAdmin: cached.value };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, "app_admins", key));
+    const exists = snap.exists();
+    delegatedAdminCache.set(key, { value: exists, checkedAt: Date.now() });
+    return { isAdmin: exists, isSuperAdmin: false, isDelegatedAdmin: exists };
+  } catch {
+    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
+  }
 }
 
 export interface AdminPermissionDiagnostic {
@@ -56,6 +126,8 @@ export interface AdminPermissionDiagnostic {
   claimEmailVerified: boolean;
   signInProvider: string | null;
   isAdminAccount: boolean;
+  isSuperAdmin: boolean;
+  isDelegatedAdmin: boolean;
   readyForWrites: boolean;
   databaseId: string;
 }
@@ -75,6 +147,8 @@ export async function verifyAdminPermissionsSnapshot(
       claimEmailVerified: false,
       signInProvider: null,
       isAdminAccount: false,
+      isSuperAdmin: false,
+      isDelegatedAdmin: false,
       readyForWrites: false,
       databaseId,
     };
@@ -91,7 +165,7 @@ export async function verifyAdminPermissionsSnapshot(
         : user.email || null;
     const claimEmailVerified =
       tokenResult.claims.email_verified === true || user.emailVerified === true;
-    const isAdminAccount = isAdminEmail(claimEmail || user.email);
+    const roleCheck = await checkIsCurrentUserAdmin(forceRefresh);
 
     return {
       signedIn: true,
@@ -101,12 +175,14 @@ export async function verifyAdminPermissionsSnapshot(
       claimEmail,
       claimEmailVerified,
       signInProvider: tokenResult.signInProvider || null,
-      isAdminAccount,
-      readyForWrites: Boolean(isAdminAccount && tokenResult.claims.email_verified === true),
+      isAdminAccount: roleCheck.isAdmin,
+      isSuperAdmin: roleCheck.isSuperAdmin,
+      isDelegatedAdmin: roleCheck.isDelegatedAdmin,
+      readyForWrites: Boolean(roleCheck.isAdmin && tokenResult.claims.email_verified === true),
       databaseId,
     };
   } catch {
-    const isAdminAccount = isAdminEmail(user.email);
+    const isSuper = isSuperAdminEmail(user.email);
     return {
       signedIn: true,
       uid: user.uid,
@@ -115,8 +191,10 @@ export async function verifyAdminPermissionsSnapshot(
       claimEmail: user.email || null,
       claimEmailVerified: Boolean(user.emailVerified),
       signInProvider: user.providerData?.[0]?.providerId || null,
-      isAdminAccount,
-      readyForWrites: Boolean(isAdminAccount && user.emailVerified),
+      isAdminAccount: isSuper,
+      isSuperAdmin: isSuper,
+      isDelegatedAdmin: false,
+      readyForWrites: Boolean(isSuper && user.emailVerified),
       databaseId,
     };
   }

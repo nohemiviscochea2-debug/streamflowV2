@@ -323,7 +323,7 @@ export default function ChatFriendsModal({
             {/* Header */}
             <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white text-black flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-xl accent-bg accent-fg flex items-center justify-center shrink-0">
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
@@ -372,7 +372,7 @@ export default function ChatFriendsModal({
                     onClose();
                     onRequestSignIn();
                   }}
-                  className="px-6 py-3 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-black cursor-pointer transition-transform active:scale-95"
+                  className="px-6 py-3 rounded-full accent-btn text-xs font-black cursor-pointer transition-transform active:scale-95"
                 >
                   Iniciar sesión
                 </button>
@@ -404,7 +404,7 @@ export default function ChatFriendsModal({
                           className={cn(
                             "relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-bold transition-colors cursor-pointer",
                             active
-                              ? "bg-white text-black"
+                              ? "accent-bg accent-fg"
                               : "text-zinc-400 hover:text-white hover:bg-white/6"
                           )}
                         >
@@ -414,7 +414,7 @@ export default function ChatFriendsModal({
                             <span
                               className={cn(
                                 "absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center tabular-nums",
-                                active ? "bg-black text-white" : "bg-white text-black"
+                                active ? "bg-black text-white" : "accent-bg accent-fg"
                               )}
                             >
                               {t.count > 9 ? "9+" : t.count}
@@ -438,7 +438,7 @@ export default function ChatFriendsModal({
                             <button
                               type="button"
                               onClick={() => setTab("search")}
-                              className="px-4 py-2 rounded-xl bg-white text-black text-xs font-bold cursor-pointer"
+                              className="px-4 py-2 rounded-xl accent-bg accent-fg text-xs font-bold cursor-pointer"
                             >
                               Buscar personas
                             </button>
@@ -481,7 +481,7 @@ export default function ChatFriendsModal({
                                       {thread.lastMessageText}
                                     </p>
                                     {unread > 0 && (
-                                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-white text-black text-[10px] font-black flex items-center justify-center shrink-0 tabular-nums">
+                                      <span className="min-w-[18px] h-[18px] px-1 rounded-full accent-bg accent-fg text-[10px] font-black flex items-center justify-center shrink-0 tabular-nums">
                                         {unread}
                                       </span>
                                     )}
@@ -505,7 +505,7 @@ export default function ChatFriendsModal({
                             <button
                               type="button"
                               onClick={() => setTab("search")}
-                              className="px-4 py-2 rounded-xl bg-white text-black text-xs font-bold cursor-pointer"
+                              className="px-4 py-2 rounded-xl accent-bg accent-fg text-xs font-bold cursor-pointer"
                             >
                               Encontrar amigos
                             </button>
@@ -535,7 +535,7 @@ export default function ChatFriendsModal({
                                     setActiveFriendUid(otherUid);
                                     setTab("chats");
                                   }}
-                                  className="min-h-[38px] px-3 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold cursor-pointer shrink-0"
+                                  className="min-h-[38px] px-3 rounded-xl accent-btn text-xs font-bold cursor-pointer shrink-0"
                                 >
                                   Chat
                                 </button>
@@ -585,7 +585,7 @@ export default function ChatFriendsModal({
                                         setActionBusyUid(null);
                                       }
                                     }}
-                                    className="min-h-[38px] rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold cursor-pointer"
+                                    className="min-h-[38px] rounded-xl accent-btn text-xs font-bold cursor-pointer"
                                   >
                                     Aceptar
                                   </button>
@@ -698,7 +698,7 @@ export default function ChatFriendsModal({
                                         setActiveFriendUid(person.uid);
                                         setTab("chats");
                                       }}
-                                      className="px-3 py-1.5 rounded-xl bg-white text-black text-[11px] font-bold cursor-pointer"
+                                      className="px-3 py-1.5 rounded-xl accent-bg accent-fg text-[11px] font-bold cursor-pointer"
                                     >
                                       Chat
                                     </button>
@@ -728,7 +728,7 @@ export default function ChatFriendsModal({
                                           setActionBusyUid(null);
                                         }
                                       }}
-                                      className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-zinc-200 text-black text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                                      className="min-h-[34px] px-3 rounded-xl accent-btn text-[11px] font-bold cursor-pointer flex items-center gap-1"
                                     >
                                       <UserPlus className="w-3 h-3" /> Agregar
                                     </button>
@@ -860,7 +860,7 @@ export default function ChatFriendsModal({
                                     className={cn(
                                       "rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed cursor-pointer border",
                                       mine
-                                        ? "bg-white text-black border-white rounded-br-sm"
+                                        ? "accent-bg accent-fg border-white rounded-br-sm"
                                         : "bg-[#111114] text-white border-white/10 rounded-bl-sm"
                                     )}
                                   >
@@ -1040,7 +1040,7 @@ export default function ChatFriendsModal({
                           className={cn(
                             "w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors",
                             showSharePicker
-                              ? "bg-white text-black border-white"
+                              ? "accent-bg accent-fg border-white"
                               : "bg-white/6 hover:bg-white/12 text-zinc-300 border-white/12"
                           )}
                         >
@@ -1061,7 +1061,7 @@ export default function ChatFriendsModal({
                         <button
                           type="submit"
                           disabled={sending || !draft.trim() || Boolean(activeFriendship?.blockedBy)}
-                          className="w-11 h-11 rounded-xl bg-white hover:bg-zinc-200 disabled:opacity-35 text-black flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
+                          className="w-11 h-11 rounded-xl accent-btn disabled:opacity-35 flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
                           aria-label="Enviar mensaje"
                         >
                           {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

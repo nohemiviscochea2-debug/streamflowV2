@@ -31,11 +31,13 @@ import {
   db,
   googleProvider,
   isAdminEmail,
+  checkIsCurrentUserAdmin,
   formatUserPublicId,
   getAuthErrorMessage,
   handleFirestoreError,
   OperationType,
 } from "@/src/lib/firebase";
+import { useAccentTheme } from "@/src/lib/theme";
 import {
   signInOrLinkWithGoogleSmart,
   signInWithEmailSmart,
@@ -107,6 +109,7 @@ import {
   MessageCircle,
   Megaphone,
   Smartphone,
+  Palette,
 } from "lucide-react";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
@@ -286,7 +289,28 @@ export default function AccountModal({
     };
   }, [isOpen]);
 
-  const isAdmin = isAdminEmail(user?.email);
+  const { theme: accentTheme, setTheme: setAccentTheme, themes: accentThemes } = useAccentTheme();
+  const [delegatedAdmin, setDelegatedAdmin] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!user || isAdminEmail(user.email)) {
+      setDelegatedAdmin(false);
+      return;
+    }
+    checkIsCurrentUserAdmin(false)
+      .then((res) => {
+        if (active) setDelegatedAdmin(res.isDelegatedAdmin);
+      })
+      .catch(() => {
+        if (active) setDelegatedAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const isAdmin = isAdminEmail(user?.email) || delegatedAdmin;
   const hasPasswordProvider = Boolean(
     user?.providerData?.some((p) => p.providerId === "password")
   );
@@ -865,7 +889,7 @@ export default function AccountModal({
                       className={cn(
                         "flex items-center justify-between gap-2.5 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]",
                         isActive
-                          ? "bg-white text-black shadow-lg shadow-black/40"
+                          ? "accent-btn shadow-lg shadow-black/40"
                           : "text-zinc-300 hover:text-white hover:bg-white/8"
                       )}
                     >
@@ -930,8 +954,74 @@ export default function AccountModal({
                         Información de la Cuenta
                       </h3>
                       <p className="text-sm text-zinc-400">
-                        Consulta tu correo asociado, tu identificador único y personaliza tu perfil.
+                        Consulta tu correo asociado, tu identificador único y personaliza tu perfil y tema de color.
                       </p>
+                    </div>
+
+                    {/* Theme / Color Palette Switcher (synced to account in cloud) */}
+                    <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-xl accent-soft border flex items-center justify-center shrink-0">
+                            <Palette className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h4 className="text-sm sm:text-base font-black text-white">
+                              Tema de color
+                            </h4>
+                            <p className="text-[11px] text-zinc-400">
+                              {user
+                                ? "Se guarda y sincroniza con tu cuenta en la nube."
+                                : "Guardado en este dispositivo. Inicia sesión para sincronizarlo."}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {accentThemes.map((t) => {
+                          const active = accentTheme === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setAccentTheme(t.id)}
+                              className={cn(
+                                "group relative text-left p-3 rounded-xl border transition-all cursor-pointer min-h-[72px] flex flex-col justify-between gap-2",
+                                active
+                                  ? "bg-white/8 accent-border"
+                                  : "bg-black border-white/10 hover:border-white/25"
+                              )}
+                            >
+                              <div className="flex items-center justify-between w-full">
+                                <span className="flex items-center gap-1.5">
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full border border-white/25"
+                                    style={{ backgroundColor: "#000000" }}
+                                  />
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full"
+                                    style={{ backgroundColor: t.hex }}
+                                  />
+                                </span>
+                                {active && (
+                                  <span
+                                    className="w-5 h-5 rounded-full flex items-center justify-center"
+                                    style={{ backgroundColor: t.hex, color: t.fgHex }}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </span>
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-xs font-black text-white leading-tight">
+                                  {t.label}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     {!user ? (
@@ -956,7 +1046,7 @@ export default function AccountModal({
                             type="button"
                             onClick={handleGoogleSignIn}
                             disabled={isLoggingIn}
-                            className="inline-flex items-center gap-2.5 bg-white hover:bg-zinc-200 text-black font-bold text-sm px-6 py-3 rounded-xl transition-colors cursor-pointer disabled:opacity-50 min-h-[44px]"
+                            className="inline-flex items-center gap-2.5 accent-btn font-bold text-sm px-6 py-3 rounded-xl transition-colors cursor-pointer disabled:opacity-50 min-h-[44px]"
                           >
                             {isLoggingIn ? (
                               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1002,7 +1092,7 @@ export default function AccountModal({
                               <button
                                 type="submit"
                                 disabled={isLoggingIn || !apkAuthCode.trim()}
-                                className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
+                                className="accent-btn text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
                               >
                                 Aplicar Código
                               </button>
@@ -1018,7 +1108,7 @@ export default function AccountModal({
                               className={cn(
                                 "px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors",
                                 authTab === "signin"
-                                  ? "bg-white text-black"
+                                  ? "accent-bg accent-fg"
                                   : "bg-white/6 text-zinc-400 hover:text-white"
                               )}
                             >
@@ -1030,7 +1120,7 @@ export default function AccountModal({
                               className={cn(
                                 "px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors",
                                 authTab === "signup"
-                                  ? "bg-white text-black"
+                                  ? "accent-bg accent-fg"
                                   : "bg-white/6 text-zinc-400 hover:text-white"
                               )}
                             >
@@ -1215,7 +1305,7 @@ export default function AccountModal({
                               <button
                                 type="button"
                                 onClick={() => fileInputRef.current?.click()}
-                                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center border border-black/40 cursor-pointer"
+                                className="absolute bottom-0 right-0 w-8 h-8 rounded-full accent-btn flex items-center justify-center border border-black/40 cursor-pointer"
                                 title="Cambiar foto de perfil"
                               >
                                 <Camera className="w-3.5 h-3.5" />
@@ -1270,7 +1360,7 @@ export default function AccountModal({
                             <button
                               type="submit"
                               disabled={isSavingProfile}
-                              className="bg-white hover:bg-zinc-200 text-black font-bold text-xs px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2 min-h-[42px]"
+                              className="accent-btn font-bold text-xs px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2 min-h-[42px]"
                             >
                               {isSavingProfile ? (
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -1333,7 +1423,7 @@ export default function AccountModal({
                         className={cn(
                           "px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 min-h-[42px]",
                           dataSaver
-                            ? "bg-white text-black"
+                            ? "accent-bg accent-fg"
                             : "bg-white/10 hover:bg-white/18 border border-white/15 text-white"
                         )}
                       >
@@ -1487,7 +1577,7 @@ export default function AccountModal({
                             className={cn(
                               "px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors",
                               favTypeFilter === tab.id
-                                ? "bg-white text-black"
+                                ? "accent-bg accent-fg"
                                 : "text-zinc-400 hover:text-white"
                             )}
                           >
@@ -1562,7 +1652,7 @@ export default function AccountModal({
                                         onOpenContent(item);
                                       }
                                     }}
-                                    className="flex-1 bg-white hover:bg-zinc-200 text-black text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                                    className="flex-1 accent-btn text-xs font-bold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
                                   >
                                     {isLockedAdultFav ? (
                                       <>
@@ -1671,7 +1761,7 @@ export default function AccountModal({
                             <button
                               type="button"
                               onClick={handleRequestBrowserPermission}
-                              className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors"
+                              className="accent-btn text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors"
                             >
                               Activar Alertas
                             </button>
@@ -1727,7 +1817,7 @@ export default function AccountModal({
                               className={cn(
                                 "flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors",
                                 enabled
-                                  ? "bg-white text-black border-white"
+                                  ? "accent-bg accent-fg border-white"
                                   : "bg-black/60 text-zinc-400 border-white/12 hover:text-white"
                               )}
                             >
@@ -1831,7 +1921,7 @@ export default function AccountModal({
                         <button
                           type="button"
                           onClick={() => setActiveSection("overview")}
-                          className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-2"
+                          className="accent-btn text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-2"
                         >
                           <LogIn className="w-4 h-4" />
                           <span>Ir a Iniciar Sesión</span>
@@ -1863,7 +1953,7 @@ export default function AccountModal({
                                 type="button"
                                 onClick={handleLinkGoogleAccount}
                                 disabled={isLoggingIn}
-                                className="px-4 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                                className="px-4 py-2.5 rounded-xl accent-btn text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
                               >
                                 {isLoggingIn ? "Vinculando..." : "Vincular con Google"}
                               </button>
@@ -1889,7 +1979,7 @@ export default function AccountModal({
                                 <button
                                   type="submit"
                                   disabled={isLoggingIn || !apkAuthCode.trim()}
-                                  className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
+                                  className="accent-btn text-xs font-bold px-4 py-2 rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
                                 >
                                   Completar Vínculo
                                 </button>
@@ -1995,7 +2085,7 @@ export default function AccountModal({
                                 />
                                 <button
                                   type="submit"
-                                  className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-4 py-2 rounded-xl cursor-pointer"
+                                  className="accent-btn text-xs font-bold px-4 py-2 rounded-xl cursor-pointer"
                                 >
                                   Guardar PIN +18
                                 </button>
@@ -2126,7 +2216,7 @@ export default function AccountModal({
                             <button
                               type="submit"
                               disabled={isUpdatingPassword}
-                              className="bg-white hover:bg-zinc-200 text-black text-xs font-bold px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                              className="accent-btn text-xs font-bold px-5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
                             >
                               {isUpdatingPassword ? (
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />

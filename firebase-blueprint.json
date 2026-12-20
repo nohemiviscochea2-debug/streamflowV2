@@ -44,6 +44,7 @@
         "adultAgeVerified": { "type": "boolean" },
         "adultBirthYear": { "type": "number" },
         "adultPinHash": { "type": "string", "maxLength": 160 },
+        "accentTheme": { "type": "string", "enum": ["red", "blue", "purple", "silver"] },
         "updatedAt": { "type": "string" }
       },
       "required": ["displayName", "updatedAt"]
@@ -160,10 +161,49 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["userId", "contentId", "lastTime"]
+    },
+    "TrashContent": {
+      "title": "TrashContent",
+      "description": "Papelera de títulos eliminados para recuperación por administradores",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["movie", "series", "music"] },
+        "deletedBy": { "type": "string", "maxLength": 150 },
+        "deletedAt": { "type": "string" }
+      },
+      "required": ["title", "category", "type", "deletedAt"]
+    },
+    "AppAdmin": {
+      "title": "AppAdmin",
+      "description": "Administradores delegados autorizados por los superadministradores",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 150 },
+        "addedBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    },
+    "ChatBan": {
+      "title": "ChatBan",
+      "description": "Usuarios sancionados en el chat y solicitudes de amistad",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "bannedBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["bannedBy", "createdAt"]
     }
   },
   "firestore": {
     "/content/{contentId}": { "schema": "Content", "description": "Catálogo global" },
+    "/trash_content/{contentId}": { "schema": "TrashContent", "description": "Papelera recuperable de catálogo" },
+    "/app_admins/{adminKey}": { "schema": "AppAdmin", "description": "Administradores adicionales" },
+    "/chat_bans/{userId}": { "schema": "ChatBan", "description": "Usuarios bloqueados en chat" },
     "/users/{userId}": { "schema": "UserProfile", "description": "Perfil privado" },
     "/users/{userId}/playlists/{playlistId}": { "schema": "MusicPlaylist", "description": "Listas de reproducción" },
     "/user_progress/{progressId}": { "schema": "UserProgress", "description": "Progreso de reproducción" },
