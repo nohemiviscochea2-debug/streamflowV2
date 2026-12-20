@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="StreamFlow" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>StreamFlow · AuraCine – Cine, Series y Música</title>
+    <meta
+      name="description"
+      content="Disfruta películas, series, anime y música MP3 en negro puro desde tu navegador, celular o Android TV en StreamFlow (AuraCine)."
+    />
+    <meta name="keywords" content="StreamFlow, AuraCine, películas online, series, anime, música MP3, streaming, Android TV" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://streamflow.edgeone.dev/" />
+
+    <!-- OpenGraph Social Cards -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="StreamFlow · AuraCine" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:title" content="StreamFlow · AuraCine – Cine, Series y Música" />
+    <meta
+      property="og:description"
+      content="Disfruta películas, series, anime y música MP3 en negro puro desde tu navegador, celular o Android TV en StreamFlow (AuraCine)."
+    />
+    <meta property="og:url" content="https://streamflow.edgeone.dev/" />
+    <meta property="og:image" content="https://streamflow.edgeone.dev/tv-banner.png" />
+    <meta property="og:image:alt" content="StreamFlow · AuraCine – Cine, Series y Música" />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="StreamFlow · AuraCine – Cine, Series y Música" />
+    <meta
+      name="twitter:description"
+      content="Disfruta películas, series, anime y música MP3 en negro puro desde tu navegador, celular o Android TV en StreamFlow (AuraCine)."
+    />
+    <meta name="twitter:image" content="https://streamflow.edgeone.dev/tv-banner.png" />
+
+    <!-- Schema.org Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "StreamFlow",
+            "alternateName": "AuraCine",
+            "url": "https://streamflow.edgeone.dev/",
+            "inLanguage": "es",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://streamflow.edgeone.dev/?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "StreamFlow · AuraCine",
+            "alternateName": "StreamFlow",
+            "url": "https://streamflow.edgeone.dev/",
+            "applicationCategory": "EntertainmentApplication",
+            "operatingSystem": "Web, Android, Android TV",
+            "description": "Disfruta películas, series, anime y música MP3 en negro puro desde tu navegador, celular o Android TV en StreamFlow (AuraCine).",
+            "image": "https://streamflow.edgeone.dev/tv-banner.png",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "¿Qué es StreamFlow · AuraCine?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "StreamFlow (AuraCine) es una plataforma de streaming para ver películas, series, anime y escuchar música MP3 desde la web, Android y Android TV."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "¿Funciona con internet lento?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Sí, incluye Modo Ahorro para redes lentas, selector de calidad adaptativa, barra de carga y reintento automático en video y música."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-black text-white antialiased selection:bg-purple-600/50 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

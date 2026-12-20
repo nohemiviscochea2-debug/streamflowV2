@@ -1,0 +1,106 @@
+name: Build AuraCine Android APK (TV, Mobile & Tablet)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "URL oficial de AuraCine (por defecto https://streamflow.edgeone.dev)"
+        required: false
+        default: "https://streamflow.edgeone.dev"
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Universal Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Setup Java JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Generate app icons & TV banner
+        run: node scripts/generate-icons.mjs
+
+      - name: Build AuraCine Web Bundle
+        env:
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
+          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY || '' }}
+        run: npm run build
+
+      - name: Initialize & Configure Capacitor Android (Phone + Tablet + TV)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          node scripts/configure-android.mjs
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Build Signed Release APK (if Keystore Secret configured)
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/release-keystore.jks
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$PWD/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; skipping release build."
+          fi
+
+      - name: Rename APK Artifact (v1.2)
+        run: |
+          mkdir -p apk-output
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/AuraCine-v1.2-Android-TV-Mobile-Tablet.apk
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk apk-output/AuraCine-v1.2-Release.apk
+          fi
+
+      - name: Upload APK v1.2 to GitHub Actions
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraCine-v1.2-APK
+          path: apk-output/*.apk
+          retention-days: 30

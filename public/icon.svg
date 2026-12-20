@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#190836" />
+      <stop offset="55%" stop-color="#0b0418" />
+      <stop offset="100%" stop-color="#080410" />
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#9333ea" stop-opacity="0.55" />
+      <stop offset="65%" stop-color="#7c3aed" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#080410" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="goldFrame" x1="115" y1="88" x2="396" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="35%" stop-color="#f59e0b" />
+      <stop offset="70%" stop-color="#d97706" />
+      <stop offset="100%" stop-color="#fde047" />
+    </linearGradient>
+    <linearGradient id="obsidianCore" x1="256" y1="120" x2="256" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc" />
+      <stop offset="45%" stop-color="#7e22ce" />
+      <stop offset="100%" stop-color="#2e1065" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect width="512" height="512" rx="112" fill="url(#aura)" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="url(#goldFrame)" stroke-opacity="0.35" stroke-width="5" />
+  <path d="M256 96L394 404H324L295 334H217L188 404H118L256 96ZM256 196L233 276H279L256 196Z" fill="url(#goldFrame)" />
+  <path d="M256 114L374 390H328L298 318H214L184 390H138L256 114ZM256 190L231 278H281L256 190Z" fill="url(#obsidianCore)" fill-opacity="0.82" />
+  <polygon points="240,292 292,324 240,356" fill="#fef08a" />
+</svg>

@@ -1,0 +1,179 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global catch-all default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Dual-admin helper requiring verified email
+    function isAdmin() {
+      return isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == "nohemiviscochea2@gmail.com" ||
+          request.auth.token.email.lower() == "yornnielmartinez230@gmail.com"
+        );
+    }
+
+    function isValidContent(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.type in ['movie', 'series', 'music']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 3000))
+        && (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 800000))
+        && (!('backdropUrl' in data) || (data.backdropUrl is string && data.backdropUrl.size() <= 2000))
+        && (!('artist' in data) || (data.artist is string && data.artist.size() <= 150))
+        && (!('album' in data) || (data.album is string && data.album.size() <= 150))
+        && (!('year' in data) || (data.year is string && data.year.size() <= 20))
+        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('durationSeconds' in data) || (data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20))
+        && (!('searchKeywords' in data) || (data.searchKeywords is list && data.searchKeywords.size() <= 40))
+        && (!('servers' in data) || (data.servers is list && data.servers.size() <= 30))
+        && (!('episodes' in data) || (data.episodes is list && data.episodes.size() <= 500))
+        && (!('availableCountries' in data) || (data.availableCountries is list && data.availableCountries.size() <= 50))
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly(['releases', 'music', 'account'])
+        && (!('releases' in prefs) || prefs.releases is bool)
+        && (!('music' in prefs) || prefs.music is bool)
+        && (!('account' in prefs) || prefs.account is bool);
+    }
+
+    function isValidUserProfile(data) {
+      return (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 300 && (data.favoriteIds.size() == 0 || data.favoriteIds[0] is string)))
+        && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
+        && (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs))
+        && (!('readNotificationIds' in data) || (data.readNotificationIds is list && data.readNotificationIds.size() <= 100 && (data.readNotificationIds.size() == 0 || data.readNotificationIds[0] is string)))
+        && (!('dismissedNotificationIds' in data) || (data.dismissedNotificationIds is list && data.dismissedNotificationIds.size() <= 100 && (data.dismissedNotificationIds.size() == 0 || data.dismissedNotificationIds[0] is string)))
+        && (!('dataSaverEnabled' in data) || data.dataSaverEnabled is bool)
+        && (!('adultUnlocked' in data) || data.adultUnlocked is bool)
+        && (!('adultAgeVerified' in data) || data.adultAgeVerified is bool)
+        && (!('adultBirthYear' in data) || (data.adultBirthYear is number && data.adultBirthYear >= 1900 && data.adultBirthYear <= 2020))
+        && (!('adultPinHash' in data) || (data.adultPinHash is string && data.adultPinHash.size() <= 160))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPlaylist(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.trackIds is list && data.trackIds.size() <= 200
+        && (data.trackIds.size() == 0 || data.trackIds[0] is string)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserProgress(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.contentId is string && data.contentId.size() >= 1 && data.contentId.size() <= 128
+        && data.lastTime is number && data.lastTime >= 0
+        && (!('duration' in data) || (data.duration is number && data.duration >= 0 && data.duration <= 86400))
+        && (!('completed' in data) || data.completed is bool)
+        && (!('lastEpisode' in data) || (data.lastEpisode is number && data.lastEpisode >= 0))
+        && data.updatedAt == request.time;
+    }
+
+    // Public catalog: readable by visitors; strictly writable only by verified admins
+    match /content/{contentId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidId(contentId) && isValidContent(request.resource.data)
+        && request.resource.data.keys().hasAll(['title', 'category', 'type', 'addedAt'])
+        && request.resource.data.keys().hasOnly([
+          'title', 'description', 'posterUrl', 'backdropUrl', 'category', 'type',
+          'artist', 'album', 'servers', 'episodes', 'availableCountries',
+          'tags', 'searchKeywords', 'year', 'isFeatured', 'durationSeconds',
+          'addedAt', 'updatedAt'
+        ]);
+      allow update: if isAdmin() && isValidId(contentId) && isValidContent(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'description', 'posterUrl', 'backdropUrl', 'category', 'type',
+          'artist', 'album', 'servers', 'episodes', 'availableCountries',
+          'tags', 'searchKeywords', 'year', 'isFeatured', 'durationSeconds',
+          'addedAt', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(contentId);
+    }
+
+    // Private user profiles: strictly readable/writable/deletable only by the owner or verified admins
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.keys().hasAll(['displayName', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'photoURL', 'favoriteIds',
+          'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
+          'dataSaverEnabled',
+          'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
+          'updatedAt'
+        ]);
+      allow update: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'favoriteIds',
+          'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
+          'dataSaverEnabled',
+          'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+      // Private user music playlists subcollection
+      match /playlists/{playlistId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && request.auth.uid == userId && isValidId(playlistId)
+          && isValidPlaylist(request.resource.data)
+          && request.resource.data.keys().hasAll(['name', 'trackIds', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['name', 'description', 'trackIds', 'updatedAt']);
+        allow update: if isSignedIn() && request.auth.uid == userId && isValidId(playlistId)
+          && isValidPlaylist(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'description', 'trackIds', 'updatedAt']);
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(playlistId);
+      }
+    }
+
+    // Private playback progress: strictly isolated to the signed-in owner
+    match /user_progress/{progressId} {
+      allow get: if isSignedIn() && (
+        isAdmin() ||
+        (resource == null && progressId.matches('^' + request.auth.uid + '_.*')) ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(progressId)
+        && isValidUserProgress(request.resource.data)
+        && request.resource.data.keys().hasAll(['userId', 'contentId', 'lastTime', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['userId', 'contentId', 'lastTime', 'duration', 'completed', 'lastEpisode', 'updatedAt']);
+      allow update: if isVerifiedUser() && isValidId(progressId)
+        && isValidUserProgress(request.resource.data)
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId', 'contentId', 'lastTime', 'duration', 'completed', 'lastEpisode', 'updatedAt']);
+      allow delete: if isSignedIn() && (isAdmin() || (resource != null && resource.data.userId == request.auth.uid));
+    }
+
+    // Test connection document
+    match /test/{docId} {
+      allow read: if true;
+    }
+  }
+}

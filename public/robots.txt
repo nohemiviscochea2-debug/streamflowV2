@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /admin-portal-secure
+
+Sitemap: https://streamflow.edgeone.dev/sitemap.xml

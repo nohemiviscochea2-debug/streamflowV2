@@ -1,0 +1,1516 @@
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  Settings,
+  RefreshCw,
+  AlertCircle,
+  RotateCcw,
+  RotateCw,
+  Gauge,
+  PictureInPicture2,
+  ShieldCheck,
+  WifiOff,
+  History,
+  X,
+  Zap,
+  SkipForward,
+  SlidersHorizontal,
+} from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
+import Hls from "hls.js";
+import { formatTime } from "@/src/lib/utils";
+import { resolveSecureMediaSource, ResolvedMediaSource } from "@/src/lib/mediaSecurity";
+import { useNetworkQuality } from "@/src/hooks/useNetworkQuality";
+import { Server } from "@/src/types";
+
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+type NetworkBufferState = "idle" | "buffering" | "slow" | "offline";
+
+interface HlsQualityLevel {
+  index: number;
+  label: string;
+  height: number;
+}
+
+interface VideoPlayerProps {
+  servers: Server[];
+  onProgress?: (time: number, duration?: number) => void;
+  startTime?: number;
+  title?: string;
+  nextEpisodeTitle?: string;
+  onNextEpisode?: () => void;
+}
+
+export default function VideoPlayer({
+  servers,
+  onProgress,
+  startTime = 0,
+  title,
+  nextEpisodeTitle,
+  onNextEpisode,
+}: VideoPlayerProps) {
+  const { online, isSlowConnection, dataSaver, toggleDataSaver } = useNetworkQuality();
+
+  const [currentServerIndex, setCurrentServerIndex] = useState(0);
+  const [resolvedUrl, setResolvedUrl] = useState("");
+  const [isEmbed, setIsEmbed] = useState(false);
+  const [isHls, setIsHls] = useState(false);
+  const [fallbackData, setFallbackData] = useState<ResolvedMediaSource | null>(null);
+  const [fallbackStage, setFallbackStage] = useState<number>(0);
+  const [isResolving, setIsResolving] = useState(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+
+  const [volume, setVolume] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [showServerMenu, setShowServerMenu] = useState(false);
+
+  // HLS Quality Levels
+  const [hlsLevels, setHlsLevels] = useState<HlsQualityLevel[]>([]);
+  const [selectedQuality, setSelectedQuality] = useState<number>(-1); // -1 = Auto
+
+  // Slow network banner dismissal
+  const [dismissedSlowHint, setDismissedSlowHint] = useState(false);
+
+  // Exponential backoff retry state
+  const [retryCountdown, setRetryCountdown] = useState<number | null>(null);
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Next Episode countdown overlay
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const nextDismissedRef = useRef(false);
+
+  // Buffering / slow internet detection
+  const [bufferState, setBufferState] = useState<NetworkBufferState>(
+    typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "idle"
+  );
+
+  // In-player resume prompt
+  const [resumePromptTime, setResumePromptTime] = useState<number | null>(() =>
+    startTime > 5 ? Math.floor(startTime) : null
+  );
+  const resumePromptAnsweredRef = useRef(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRecoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const lastSavedTimeRef = useRef<number>(0);
+  const lastKnownTimeRef = useRef<number>(0);
+  const pendingSeekTimeRef = useRef<number | null>(null);
+  const inFlightSeekTargetRef = useRef<{ time: number; at: number } | null>(null);
+  const wasPlayingBeforeSeekRef = useRef<boolean>(false);
+
+  const currentServer = servers?.[currentServerIndex] || {
+    name: "Servidor Principal",
+    url: "",
+  };
+  const serversKey = (servers || []).map((s) => `${s.name}:${s.url}`).join("|");
+
+  const clearStallTimers = useCallback(() => {
+    if (slowTimerRef.current) {
+      clearTimeout(slowTimerRef.current);
+      slowTimerRef.current = null;
+    }
+    if (autoRecoverTimerRef.current) {
+      clearTimeout(autoRecoverTimerRef.current);
+      autoRecoverTimerRef.current = null;
+    }
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!resumePromptAnsweredRef.current && startTime > 5) {
+      setResumePromptTime(Math.floor(startTime));
+    }
+  }, [startTime]);
+
+  useEffect(() => {
+    setCurrentServerIndex(0);
+    resumePromptAnsweredRef.current = false;
+    setResumePromptTime(startTime > 5 ? Math.floor(startTime) : null);
+    lastKnownTimeRef.current = 0;
+    pendingSeekTimeRef.current = null;
+    inFlightSeekTargetRef.current = null;
+    retryCountRef.current = 0;
+    setRetryCountdown(null);
+    nextDismissedRef.current = false;
+    setNextCountdown(null);
+    setBufferedEnd(0);
+  }, [serversKey]);
+
+  // Listen to connectivity changes
+  useEffect(() => {
+    if (!online) {
+      clearStallTimers();
+      setBufferState("offline");
+    } else {
+      setBufferState((prev) => (prev === "offline" ? "buffering" : prev));
+      const el = videoRef.current;
+      if (el && !isEmbed && resolvedUrl && bufferState === "offline") {
+        pendingSeekTimeRef.current = lastKnownTimeRef.current || el.currentTime || 0;
+        wasPlayingBeforeSeekRef.current = true;
+        if (hlsRef.current) {
+          hlsRef.current.startLoad(pendingSeekTimeRef.current);
+        } else {
+          el.load();
+        }
+      }
+    }
+  }, [online]);
+
+  // Resolve protected token URL whenever server changes
+  useEffect(() => {
+    let active = true;
+    const rawUrl = currentServer.url || "";
+
+    if (!rawUrl.trim()) {
+      setResolvedUrl("");
+      setIsEmbed(false);
+      setIsHls(false);
+      setFallbackData(null);
+      setFallbackStage(0);
+      setIsResolving(false);
+      setBufferState("idle");
+      return;
+    }
+
+    setIsResolving(true);
+    setHasError(false);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setBufferedEnd(0);
+    setFallbackStage(0);
+    setHlsLevels([]);
+    setSelectedQuality(-1);
+    retryCountRef.current = 0;
+    setRetryCountdown(null);
+    setBufferState(!online ? "offline" : "idle");
+    clearStallTimers();
+
+    resolveSecureMediaSource(rawUrl, "video")
+      .then((res) => {
+        if (!active) return;
+        setFallbackData(res);
+        setResolvedUrl(res.url);
+        setIsEmbed(res.mode === "embed");
+        setIsHls(Boolean(res.isHls));
+      })
+      .catch(() => {
+        if (!active) return;
+        setHasError(true);
+      })
+      .finally(() => {
+        if (active) setIsResolving(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentServerIndex, currentServer.url, clearStallTimers]);
+
+  // Attach HLS.js with dataSaver adaptive tuning
+  useEffect(() => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    const videoEl = videoRef.current;
+    if (!videoEl || isEmbed || !resolvedUrl) return;
+
+    const looksLikeHls = isHls || /\.m3u8(\?|#|$)/i.test(resolvedUrl);
+    if (!looksLikeHls) return;
+
+    if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+      videoEl.src = resolvedUrl;
+      return;
+    }
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        maxBufferLength: dataSaver ? 16 : 36,
+        maxMaxBufferLength: dataSaver ? 30 : 60,
+        abrEwmaDefaultEstimate: dataSaver ? 350000 : 1200000,
+        capLevelToPlayerSize: true,
+      });
+      hlsRef.current = hls;
+      hls.loadSource(resolvedUrl);
+      hls.attachMedia(videoEl);
+
+      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+        const levels: HlsQualityLevel[] = (data.levels || [])
+          .map((lvl, idx) => ({
+            index: idx,
+            height: lvl.height || 0,
+            label: lvl.height ? `${lvl.height}p` : `Nivel ${idx + 1}`,
+          }))
+          .filter((lvl) => lvl.height > 0);
+        setHlsLevels(levels);
+
+        if (dataSaver && levels.length > 0) {
+          const capLevel = levels.reduce((best, lvl) =>
+            lvl.height <= 480 && lvl.height >= best.height ? lvl : best,
+          levels[0]);
+          if (capLevel) {
+            hls.autoLevelCapping = capLevel.index;
+          }
+        } else {
+          hls.autoLevelCapping = -1;
+        }
+      });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          setBufferState(!navigator.onLine ? "offline" : "slow");
+          if (data.fatal) {
+            scheduleBackoffRetry(() => {
+              hls.startLoad(lastKnownTimeRef.current || 0);
+            });
+          }
+        } else if (data.fatal) {
+          hls.destroy();
+          setHasError(true);
+        }
+      });
+    }
+
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [resolvedUrl, isEmbed, isHls, dataSaver]);
+
+  // Apply manual HLS quality selection dynamically
+  const handleQualitySelect = (levelIndex: number) => {
+    setSelectedQuality(levelIndex);
+    setShowQualityMenu(false);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIndex;
+    }
+  };
+
+  // Exponential backoff auto-retry (up to 3 attempts)
+  const scheduleBackoffRetry = useCallback(
+    (action: () => void) => {
+      if (!navigator.onLine) {
+        setBufferState("offline");
+        return;
+      }
+      if (retryCountRef.current >= 3) {
+        setRetryCountdown(null);
+        setHasError(true);
+        return;
+      }
+      const attempt = retryCountRef.current + 1;
+      retryCountRef.current = attempt;
+      const delaySec = Math.min(8, Math.pow(2, attempt));
+      setRetryCountdown(delaySec);
+
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      let remaining = delaySec;
+      const tick = () => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          setRetryCountdown(null);
+          action();
+          return;
+        }
+        setRetryCountdown(remaining);
+        retryTimerRef.current = setTimeout(tick, 1000);
+      };
+      retryTimerRef.current = setTimeout(tick, 1000);
+    },
+    []
+  );
+
+  // Sync fullscreen state
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+      clearStallTimers();
+    };
+  }, [clearStallTimers]);
+
+  // Next episode countdown tick
+  useEffect(() => {
+    if (nextCountdown === null || !onNextEpisode) return;
+    if (nextCountdown <= 0) {
+      setNextCountdown(null);
+      onNextEpisode();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setNextCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [nextCountdown, onNextEpisode]);
+
+  // Media Session API for Android/APK & desktop lockscreen controls
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || isEmbed) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: title || "StreamFlow",
+        artist: "StreamFlow · AuraCine",
+      });
+      navigator.mediaSession.setActionHandler("play", () => {
+        videoRef.current?.play().catch(() => {});
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        videoRef.current?.pause();
+      });
+      navigator.mediaSession.setActionHandler("seekbackward", () => {
+        if (videoRef.current) {
+          videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
+        }
+      });
+      navigator.mediaSession.setActionHandler("seekforward", () => {
+        if (videoRef.current) {
+          videoRef.current.currentTime = Math.min(
+            videoRef.current.duration || Infinity,
+            videoRef.current.currentTime + 10
+          );
+        }
+      });
+    } catch {
+      // ignore unsupported handlers
+    }
+    return () => {
+      try {
+        navigator.mediaSession.setActionHandler("play", null);
+        navigator.mediaSession.setActionHandler("pause", null);
+        navigator.mediaSession.setActionHandler("seekbackward", null);
+        navigator.mediaSession.setActionHandler("seekforward", null);
+      } catch {
+        // ignore
+      }
+    };
+  }, [title, isEmbed]);
+
+  const recoverPlaybackFromCurrentTime = useCallback(() => {
+    const el = videoRef.current;
+    if (!el || isEmbed) return;
+
+    const target =
+      pendingSeekTimeRef.current ??
+      (lastKnownTimeRef.current > 0 ? lastKnownTimeRef.current : el.currentTime);
+
+    setHasError(false);
+    setRetryCountdown(null);
+    retryCountRef.current = 0;
+    setBufferState(!navigator.onLine ? "offline" : "buffering");
+    wasPlayingBeforeSeekRef.current = true;
+    pendingSeekTimeRef.current = target;
+
+    if (
+      fallbackStage === 0 &&
+      fallbackData?.directFallbackUrl &&
+      fallbackData.directFallbackUrl !== resolvedUrl
+    ) {
+      setFallbackStage(1);
+      setResolvedUrl(fallbackData.directFallbackUrl);
+      return;
+    }
+
+    if (hlsRef.current) {
+      hlsRef.current.startLoad(target);
+      el.play().catch(() => {});
+      return;
+    }
+
+    el.load();
+  }, [isEmbed, fallbackStage, fallbackData, resolvedUrl]);
+
+  const scheduleStallDetection = useCallback(
+    (immediateSlow: boolean) => {
+      clearStallTimers();
+      if (!navigator.onLine) {
+        setBufferState("offline");
+        return;
+      }
+
+      setBufferState(immediateSlow ? "slow" : "buffering");
+
+      if (!immediateSlow) {
+        slowTimerRef.current = setTimeout(() => {
+          setBufferState((prev) => {
+            if (prev === "idle") return prev;
+            return !navigator.onLine ? "offline" : "slow";
+          });
+        }, 2000);
+      }
+
+      autoRecoverTimerRef.current = setTimeout(() => {
+        const el = videoRef.current;
+        if (!el || el.readyState >= 3) return;
+        if (
+          fallbackStage === 0 &&
+          fallbackData?.directFallbackUrl &&
+          fallbackData.directFallbackUrl !== resolvedUrl
+        ) {
+          pendingSeekTimeRef.current =
+            pendingSeekTimeRef.current ?? lastKnownTimeRef.current ?? el.currentTime;
+          wasPlayingBeforeSeekRef.current =
+            wasPlayingBeforeSeekRef.current || !el.paused || isPlaying;
+          setFallbackStage(1);
+          setResolvedUrl(fallbackData.directFallbackUrl);
+        }
+      }, 5500);
+    },
+    [clearStallTimers, fallbackStage, fallbackData, resolvedUrl, isPlaying]
+  );
+
+  const togglePlay = useCallback(() => {
+    if (isEmbed || !videoRef.current) return;
+    if (isPlaying && !videoRef.current.paused) {
+      wasPlayingBeforeSeekRef.current = false;
+      videoRef.current.pause();
+      setIsPlaying(false);
+    } else {
+      wasPlayingBeforeSeekRef.current = true;
+      videoRef.current
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    }
+  }, [isEmbed, isPlaying]);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      containerRef.current?.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    if (!videoRef.current) return;
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    videoRef.current.muted = nextMuted;
+  }, [isMuted]);
+
+  const commitSeek = useCallback(
+    (targetTime: number, forcePlay = false) => {
+      const el = videoRef.current;
+      if (!el || isEmbed) return;
+
+      const maxDuration =
+        Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.1 : Infinity;
+      const clamped = Math.max(0, Math.min(maxDuration, targetTime));
+
+      const shouldResume =
+        forcePlay || wasPlayingBeforeSeekRef.current || !el.paused || isPlaying;
+      wasPlayingBeforeSeekRef.current = shouldResume;
+      pendingSeekTimeRef.current = clamped;
+      lastKnownTimeRef.current = clamped;
+      inFlightSeekTargetRef.current = { time: clamped, at: Date.now() };
+
+      setCurrentTime(clamped);
+      setScrubTime(clamped);
+      scheduleStallDetection(false);
+
+      try {
+        el.currentTime = clamped;
+        if (shouldResume && el.paused) {
+          el.play().catch(() => {});
+        }
+      } catch {
+        // deferred seek handled in onLoadedMetadata
+      }
+    },
+    [isEmbed, isPlaying, scheduleStallDetection]
+  );
+
+  const handleSkip = useCallback(
+    (seconds: number) => {
+      const el = videoRef.current;
+      if (!el || isEmbed) return;
+      const recentInFlight =
+        inFlightSeekTargetRef.current && Date.now() - inFlightSeekTargetRef.current.at < 900
+          ? inFlightSeekTargetRef.current.time
+          : null;
+      const baseTime = recentInFlight !== null ? recentInFlight : el.currentTime;
+      commitSeek(baseTime + seconds);
+    },
+    [isEmbed, commitSeek]
+  );
+
+  const handleSpeedChange = useCallback((speed: number) => {
+    setPlaybackSpeed(speed);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+    setShowSpeedMenu(false);
+  }, []);
+
+  const togglePiP = useCallback(async () => {
+    if (!videoRef.current || isEmbed) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (document.pictureInPictureEnabled) {
+        await videoRef.current.requestPictureInPicture();
+      }
+    } catch {
+      // ignore PiP error
+    }
+  }, [isEmbed]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      if (isEmbed) return;
+
+      switch (e.key) {
+        case " ":
+        case "k":
+        case "K":
+          e.preventDefault();
+          togglePlay();
+          break;
+        case "ArrowLeft":
+          e.preventDefault();
+          handleSkip(-10);
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          handleSkip(10);
+          break;
+        case "ArrowUp":
+          e.preventDefault();
+          setVolume((prev) => {
+            const next = Math.min(1, Math.round((prev + 0.1) * 10) / 10);
+            if (videoRef.current) videoRef.current.volume = next;
+            setIsMuted(false);
+            return next;
+          });
+          break;
+        case "ArrowDown":
+          e.preventDefault();
+          setVolume((prev) => {
+            const next = Math.max(0, Math.round((prev - 0.1) * 10) / 10);
+            if (videoRef.current) videoRef.current.volume = next;
+            if (next === 0) setIsMuted(true);
+            return next;
+          });
+          break;
+        case "f":
+        case "F":
+          e.preventDefault();
+          toggleFullscreen();
+          break;
+        case "m":
+        case "M":
+          e.preventDefault();
+          toggleMute();
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isEmbed, togglePlay, handleSkip, toggleFullscreen, toggleMute]);
+
+  const updateBuffered = () => {
+    const el = videoRef.current;
+    if (!el || el.buffered.length === 0) return;
+    try {
+      const end = el.buffered.end(el.buffered.length - 1);
+      setBufferedEnd(end);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    const el = videoRef.current;
+    if (!el || isEmbed) return;
+    const t = el.currentTime;
+    const dur = Number.isFinite(el.duration) ? el.duration : 0;
+    if (!isScrubbing) {
+      setCurrentTime(t);
+    }
+    lastKnownTimeRef.current = t;
+    updateBuffered();
+
+    if (Math.abs(t - lastSavedTimeRef.current) >= 5) {
+      lastSavedTimeRef.current = t;
+      onProgress?.(t, dur > 0 ? dur : undefined);
+    }
+
+    // Trigger next episode countdown near end of episode
+    if (
+      onNextEpisode &&
+      nextEpisodeTitle &&
+      !nextDismissedRef.current &&
+      dur > 30 &&
+      dur - t <= 12 &&
+      nextCountdown === null
+    ) {
+      setNextCountdown(10);
+    }
+  };
+
+  const handleLoadedMetadata = () => {
+    const el = videoRef.current;
+    if (!el || isEmbed) return;
+    const dur = el.duration;
+    setDuration(dur);
+    el.playbackRate = playbackSpeed;
+    el.volume = volume;
+    el.muted = isMuted;
+
+    const pending = pendingSeekTimeRef.current;
+    if (pending !== null && Number.isFinite(dur) && pending < dur - 0.2) {
+      try {
+        el.currentTime = pending;
+        setCurrentTime(pending);
+      } catch {
+        // ignore seek error
+      }
+    }
+
+    if (wasPlayingBeforeSeekRef.current && el.paused) {
+      el.play().catch(() => {});
+    }
+  };
+
+  const handleScrubInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const time = parseFloat(e.target.value);
+    setScrubTime(time);
+    setCurrentTime(time);
+    if (!isScrubbing) {
+      commitSeek(time);
+    }
+  };
+
+  const handleScrubStart = () => {
+    setIsScrubbing(true);
+    setScrubTime(currentTime);
+  };
+
+  const handleScrubEnd = () => {
+    if (isScrubbing) {
+      setIsScrubbing(false);
+      commitSeek(scrubTime);
+    }
+  };
+
+  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = parseFloat(e.target.value);
+    setVolume(v);
+    if (videoRef.current) {
+      videoRef.current.volume = v;
+      setIsMuted(v === 0);
+    }
+  };
+
+  const handleMouseMove = () => {
+    setShowControls(true);
+    if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+    controlsTimeoutRef.current = setTimeout(() => {
+      if (isPlaying && !isEmbed && !isScrubbing) setShowControls(false);
+    }, 3200);
+  };
+
+  const displayTime = isScrubbing ? scrubTime : currentTime;
+  const bufferedPercent =
+    duration > 0 ? Math.min(100, Math.round((bufferedEnd / duration) * 100)) : 0;
+  const playedPercent =
+    duration > 0 ? Math.min(100, Math.round((displayTime / duration) * 100)) : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      data-player-surface="true"
+      className="relative group bg-black aspect-video rounded-2xl overflow-hidden shadow-2xl select-none border border-white/10 focus-within:ring-2 focus-within:ring-purple-500 outline-none"
+      onMouseMove={handleMouseMove}
+      onTouchStart={handleMouseMove}
+      onContextMenu={(e) => e.preventDefault()}
+      onMouseLeave={() => {
+        if (isPlaying && !isEmbed && !isScrubbing) setShowControls(false);
+        setShowServerMenu(false);
+        setShowSpeedMenu(false);
+        setShowQualityMenu(false);
+      }}
+      tabIndex={0}
+    >
+      {/* Loading Token State */}
+      {isResolving ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black gap-3 z-20">
+          <RefreshCw className="w-8 h-8 text-purple-400 animate-spin" />
+          <span className="text-xs font-semibold text-zinc-400">
+            Preparando transmisión segura...
+          </span>
+        </div>
+      ) : !resolvedUrl ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black p-6 text-center space-y-3 text-zinc-400">
+          <AlertCircle className="w-11 h-11 text-zinc-700" />
+          <div>
+            <h4 className="text-white font-bold text-base">Enlace no configurado</h4>
+            <p className="text-xs text-zinc-500 mt-1 max-w-sm">
+              Este título aún no tiene un enlace disponible en el servidor seleccionado.
+            </p>
+          </div>
+        </div>
+      ) : isEmbed ? (
+        <div className="w-full h-full relative" onContextMenu={(e) => e.preventDefault()}>
+          <iframe
+            src={resolvedUrl}
+            title={title || "Reproductor StreamFlow"}
+            className="w-full h-full border-0 bg-black"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+          />
+        </div>
+      ) : (
+        <video
+          ref={videoRef}
+          src={isHls ? undefined : resolvedUrl}
+          preload={dataSaver ? "none" : "metadata"}
+          className="w-full h-full object-contain cursor-pointer"
+          onClick={togglePlay}
+          onTimeUpdate={handleTimeUpdate}
+          onProgress={updateBuffered}
+          onLoadedMetadata={handleLoadedMetadata}
+          onWaiting={() => scheduleStallDetection(false)}
+          onStalled={() => scheduleStallDetection(true)}
+          onSeeking={() => scheduleStallDetection(false)}
+          onSeeked={() => {
+            clearStallTimers();
+            pendingSeekTimeRef.current = null;
+            setBufferState("idle");
+            const el = videoRef.current;
+            if (el && wasPlayingBeforeSeekRef.current && el.paused) {
+              el.play().catch(() => {});
+            }
+          }}
+          onCanPlay={() => {
+            clearStallTimers();
+            retryCountRef.current = 0;
+            setRetryCountdown(null);
+            setBufferState((prev) => (prev === "offline" && !navigator.onLine ? "offline" : "idle"));
+            const el = videoRef.current;
+            if (el && wasPlayingBeforeSeekRef.current && el.paused) {
+              el.play().catch(() => {});
+            }
+          }}
+          onPlaying={() => {
+            clearStallTimers();
+            pendingSeekTimeRef.current = null;
+            retryCountRef.current = 0;
+            setRetryCountdown(null);
+            setBufferState("idle");
+            setIsPlaying(true);
+            setHasError(false);
+          }}
+          onPause={() => {
+            if (!isScrubbing && pendingSeekTimeRef.current === null) {
+              setIsPlaying(false);
+            }
+          }}
+          onEnded={() => {
+            const dur = videoRef.current?.duration;
+            if (dur && Number.isFinite(dur)) {
+              onProgress?.(dur, dur);
+            }
+            if (onNextEpisode && nextEpisodeTitle && !nextDismissedRef.current) {
+              setNextCountdown(5);
+            }
+          }}
+          onError={() => {
+            clearStallTimers();
+            if (
+              fallbackStage === 0 &&
+              fallbackData?.directFallbackUrl &&
+              fallbackData.directFallbackUrl !== resolvedUrl
+            ) {
+              pendingSeekTimeRef.current = lastKnownTimeRef.current || currentTime || 0;
+              setFallbackStage(1);
+              setResolvedUrl(fallbackData.directFallbackUrl);
+              setHasError(false);
+              return;
+            }
+            if (fallbackStage < 2 && fallbackData?.embedFallbackUrl) {
+              setFallbackStage(2);
+              setIsEmbed(true);
+              setResolvedUrl(fallbackData.embedFallbackUrl);
+              setHasError(false);
+              return;
+            }
+            scheduleBackoffRetry(() => recoverPlaybackFromCurrentTime());
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+          controlsList="nodownload noplaybackrate"
+          disablePictureInPicture={false}
+          playsInline
+        />
+      )}
+
+      {/* Slow Connection Suggestion Banner */}
+      <AnimatePresence>
+        {!isEmbed && isSlowConnection && !dataSaver && !dismissedSlowHint && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="absolute top-14 left-4 right-4 sm:right-auto sm:max-w-sm z-30 bg-[#0a0a0c]/95 border border-purple-500/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-[11px] backdrop-blur-xl"
+          >
+            <span className="text-zinc-200 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              Red lenta detectada. ¿Activar ahorro?
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleDataSaver}
+                className="px-2.5 py-1 rounded-lg bg-white text-black font-bold cursor-pointer"
+              >
+                Activar
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedSlowHint(true)}
+                className="text-zinc-500 hover:text-white p-0.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Buffering / Slow / Offline / Auto-Retry Overlay */}
+      <AnimatePresence>
+        {!isEmbed && !hasError && !isResolving && (bufferState !== "idle" || retryCountdown !== null) && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-[2px] p-4 text-center z-20 pointer-events-none"
+          >
+            <div className="bg-[#0a0a0c]/95 border border-white/14 rounded-2xl px-5 py-4 shadow-2xl max-w-sm space-y-3 pointer-events-auto">
+              <div className="flex items-center justify-center gap-2.5">
+                {bufferState === "offline" ? (
+                  <WifiOff className="w-5 h-5 text-red-400 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-5 h-5 text-purple-400 animate-spin shrink-0" />
+                )}
+                <span className="text-sm font-extrabold text-white">
+                  {retryCountdown !== null
+                    ? `Reintentando en ${retryCountdown}s...`
+                    : bufferState === "offline"
+                    ? "Sin conexión a internet"
+                    : bufferState === "slow"
+                    ? "Internet lento o inestable"
+                    : "Cargando video..."}
+                </span>
+              </div>
+
+              {(bufferState === "slow" || bufferState === "offline" || retryCountdown !== null) && (
+                <>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {bufferState === "offline"
+                      ? "Verifica tu red para reanudar desde donde lo dejaste."
+                      : dataSaver
+                      ? "Modo ahorro activo para estabilizar la reproducción."
+                      : "Puedes activar el modo ahorro o cambiar de servidor."}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        recoverPlaybackFromCurrentTime();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Reintentar aquí
+                    </button>
+                    {!dataSaver && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleDataSaver();
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-purple-600/25 border border-purple-500/45 text-purple-100 text-xs font-bold cursor-pointer"
+                      >
+                        Modo Ahorro
+                      </button>
+                    )}
+                    {servers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentServerIndex((prev) => (prev + 1) % servers.length);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Otro servidor
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Next Episode Countdown Overlay */}
+      <AnimatePresence>
+        {nextCountdown !== null && onNextEpisode && nextEpisodeTitle && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="absolute bottom-20 right-4 sm:right-6 z-30 bg-[#0a0a0c]/95 border border-white/15 rounded-2xl p-4 shadow-2xl backdrop-blur-xl max-w-xs space-y-3"
+          >
+            <div className="space-y-0.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-purple-300">
+                Siguiente episodio en {nextCountdown}s
+              </p>
+              <p className="text-xs font-bold text-white line-clamp-1">{nextEpisodeTitle}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNextCountdown(null);
+                  onNextEpisode();
+                }}
+                className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <SkipForward className="w-3.5 h-3.5 fill-current" /> Reproducir
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  nextDismissedRef.current = true;
+                  setNextCountdown(null);
+                }}
+                className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-zinc-200 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Resume Saved Position Prompt */}
+      <AnimatePresence>
+        {!isEmbed && !isResolving && !hasError && resumePromptTime !== null && resumePromptTime > 5 && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-20 left-4 right-4 sm:left-6 sm:right-auto sm:max-w-md z-30 bg-[#0a0a0c]/95 border border-white/15 rounded-2xl p-4 shadow-2xl backdrop-blur-xl space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-white/8 border border-white/12 flex items-center justify-center text-purple-300 shrink-0">
+                  <History className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-white">
+                    ¿Continuar donde lo dejaste?
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Te quedaste en <span className="font-mono font-bold text-white">{formatTime(resumePromptTime)}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resumePromptAnsweredRef.current = true;
+                  setResumePromptTime(null);
+                }}
+                className="text-zinc-500 hover:text-white p-1 rounded-lg cursor-pointer"
+                aria-label="Cerrar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = resumePromptTime;
+                  resumePromptAnsweredRef.current = true;
+                  setResumePromptTime(null);
+                  commitSeek(target, true);
+                }}
+                className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Continuar ({formatTime(resumePromptTime)})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resumePromptAnsweredRef.current = true;
+                  setResumePromptTime(null);
+                  commitSeek(0, true);
+                }}
+                className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-zinc-200 text-xs font-bold cursor-pointer"
+              >
+                Desde el inicio
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Error Fallback */}
+      {hasError && !isEmbed && !isResolving && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/96 p-6 text-center space-y-4 z-20">
+          {!online ? (
+            <WifiOff className="w-11 h-11 text-red-400" />
+          ) : (
+            <AlertCircle className="w-11 h-11 text-purple-400" />
+          )}
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-white">
+              {!online
+                ? "Sin conexión a internet"
+                : "No se pudo cargar este servidor"}
+            </h3>
+            <p className="text-zinc-400 text-xs max-w-sm">
+              Reintenta desde este punto, activa el Modo Ahorro o cambia a otro servidor.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2">
+            {servers.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setCurrentServerIndex((prev) => (prev + 1) % servers.length)}
+                className="bg-white hover:bg-zinc-200 text-black px-5 py-2.5 rounded-full font-bold text-xs flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Siguiente servidor
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={recoverPlaybackFromCurrentTime}
+              className="bg-white/10 hover:bg-white/20 text-white px-5 py-2.5 rounded-full font-bold text-xs flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Reintentar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Top Bar */}
+      <div
+        className={`absolute top-0 left-0 right-0 p-3.5 sm:p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-opacity duration-300 z-30 ${
+          showControls || showServerMenu || !isPlaying
+            ? "opacity-100"
+            : "opacity-0 pointer-events-none"
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0 pr-2">
+          <ShieldCheck className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+          <span className="font-bold text-xs md:text-sm text-white truncate drop-shadow-md">
+            {title || "Reproductor"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {!isEmbed && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleDataSaver();
+              }}
+              className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
+                dataSaver
+                  ? "bg-purple-600/35 border-purple-400 text-white"
+                  : "bg-black/75 border-white/15 text-zinc-300 hover:text-white"
+              }`}
+              title="Optimizar buffer y calidad para redes lentas"
+            >
+              <Zap className={`w-3 h-3 ${dataSaver ? "text-purple-200 fill-current" : "text-zinc-400"}`} />
+              <span className="hidden sm:inline">{dataSaver ? "Ahorro ON" : "Ahorro"}</span>
+            </button>
+          )}
+
+          {servers && servers.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowServerMenu(!showServerMenu);
+                }}
+                className="flex items-center gap-1.5 bg-black/75 hover:bg-black/90 text-white text-[11px] font-bold px-3 py-1.5 rounded-full border border-white/15 backdrop-blur-md cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-purple-400" />
+                <span className="max-w-[110px] truncate">
+                  {currentServer.name || `Servidor ${currentServerIndex + 1}`}
+                </span>
+              </button>
+
+              <AnimatePresence>
+                {showServerMenu && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.16 }}
+                    className="absolute right-0 top-full mt-2 w-52 bg-[#0a0a0c]/96 backdrop-blur-xl border border-white/14 rounded-2xl overflow-hidden shadow-2xl z-40"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="px-3.5 py-2.5 border-b border-white/8 text-[10px] font-extrabold uppercase text-zinc-500 tracking-wider">
+                      Servidores
+                    </div>
+                    <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                      {servers.map((server, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setCurrentServerIndex(idx);
+                            setShowServerMenu(false);
+                          }}
+                          className={`w-full text-left px-3.5 py-2.5 text-xs font-bold transition-colors flex items-center justify-between hover:bg-white/10 cursor-pointer ${
+                            currentServerIndex === idx
+                              ? "text-white bg-purple-600/20"
+                              : "text-zinc-300"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {server.name || `Servidor ${idx + 1}`}
+                          </span>
+                          {currentServerIndex === idx && (
+                            <span className="w-1.5 h-1.5 bg-purple-400 rounded-full" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Center Play Button */}
+      <AnimatePresence>
+        {!isEmbed &&
+          !isPlaying &&
+          !hasError &&
+          !isResolving &&
+          bufferState === "idle" &&
+          retryCountdown === null &&
+          resolvedUrl && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ duration: 0.18 }}
+              className="absolute inset-0 flex items-center justify-center cursor-pointer z-10"
+              onClick={togglePlay}
+            >
+              <button
+                type="button"
+                className="bg-white hover:bg-zinc-200 p-5 rounded-full ring-2 ring-purple-500/60 shadow-2xl transition-transform active:scale-90 hover:scale-105 cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePlay();
+                }}
+                aria-label="Reproducir video"
+              >
+                <Play className="w-8 h-8 text-black fill-black ml-1" />
+              </button>
+            </motion.div>
+          )}
+      </AnimatePresence>
+
+      {/* Bottom Controls */}
+      {!isEmbed && (
+        <div
+          className={`absolute bottom-0 left-0 right-0 p-3.5 sm:p-4 space-y-2 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-opacity duration-300 z-20 ${
+            showControls || !isPlaying
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none"
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Scrubber with Buffered Range Indicator */}
+          <div className="flex items-center gap-3">
+            <span className="text-white text-[11px] font-mono font-bold tabular-nums w-11 text-right">
+              {formatTime(displayTime)}
+            </span>
+            <div className="relative flex-1 h-4 flex items-center">
+              <div className="absolute inset-x-0 h-1 rounded-full bg-white/15 overflow-hidden pointer-events-none">
+                <div
+                  className="h-full bg-white/30 transition-all duration-300"
+                  style={{ width: `${bufferedPercent}%` }}
+                />
+              </div>
+              <div
+                className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-white to-purple-400 pointer-events-none"
+                style={{ width: `${playedPercent}%` }}
+              />
+              <input
+                type="range"
+                min="0"
+                max={duration || 0}
+                step="0.1"
+                value={displayTime}
+                onPointerDown={handleScrubStart}
+                onMouseDown={handleScrubStart}
+                onTouchStart={handleScrubStart}
+                onChange={handleScrubInput}
+                onPointerUp={handleScrubEnd}
+                onMouseUp={handleScrubEnd}
+                onTouchEnd={handleScrubEnd}
+                aria-label="Barra de progreso de video"
+                className="relative z-10 w-full h-4 bg-transparent appearance-none cursor-pointer"
+              />
+            </div>
+            <span className="text-zinc-400 text-[11px] font-mono font-bold tabular-nums w-11">
+              {formatTime(duration)}
+            </span>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center justify-between pt-0.5">
+            <div className="flex items-center gap-1.5 sm:gap-2.5">
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="text-white hover:text-purple-300 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
+              >
+                {isPlaying ? (
+                  <Pause className="w-5 h-5 fill-current" />
+                ) : (
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSkip(-10)}
+                className="text-zinc-300 hover:text-white transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                title="Retroceder 10s"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSkip(10)}
+                className="text-zinc-300 hover:text-white transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                title="Adelantar 10s"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="text-white hover:text-purple-300 p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                  title={isMuted ? "Activar sonido" : "Silenciar"}
+                >
+                  {isMuted || volume === 0 ? (
+                    <VolumeX className="w-4 h-4" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={volume}
+                  onChange={handleVolumeChange}
+                  aria-label="Volumen"
+                  className="w-14 sm:w-20 h-1 bg-white/30 rounded-lg appearance-none cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {/* HLS Quality Selector */}
+              {hlsLevels.length > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQualityMenu(!showQualityMenu);
+                      setShowSpeedMenu(false);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
+                    title="Calidad de video"
+                  >
+                    <SlidersHorizontal className="w-3 h-3 text-purple-400" />
+                    <span>
+                      {selectedQuality === -1
+                        ? "Auto"
+                        : hlsLevels.find((l) => l.index === selectedQuality)?.label || "Auto"}
+                    </span>
+                  </button>
+
+                  {showQualityMenu && (
+                    <div
+                      className="absolute right-0 bottom-full mb-2 bg-[#0a0a0c]/96 border border-white/14 rounded-xl p-1 shadow-2xl backdrop-blur-md z-40 min-w-[88px] space-y-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleQualitySelect(-1)}
+                        className={`w-full text-left px-2.5 py-1 text-xs font-bold rounded-lg cursor-pointer ${
+                          selectedQuality === -1
+                            ? "bg-white text-black"
+                            : "text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      {hlsLevels.map((lvl) => (
+                        <button
+                          key={lvl.index}
+                          type="button"
+                          onClick={() => handleQualitySelect(lvl.index)}
+                          className={`w-full text-left px-2.5 py-1 text-xs font-bold rounded-lg cursor-pointer ${
+                            selectedQuality === lvl.index
+                              ? "bg-white text-black"
+                              : "text-zinc-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Speed Selector */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSpeedMenu(!showSpeedMenu);
+                    setShowQualityMenu(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
+                >
+                  <Gauge className="w-3 h-3 text-purple-400" />
+                  <span>{playbackSpeed}x</span>
+                </button>
+
+                {showSpeedMenu && (
+                  <div
+                    className="absolute right-0 bottom-full mb-2 bg-[#0a0a0c]/96 border border-white/14 rounded-xl p-1 shadow-2xl backdrop-blur-md z-40 min-w-[70px] space-y-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {PLAYBACK_SPEEDS.map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => handleSpeedChange(spd)}
+                        className={`w-full text-left px-2.5 py-1 text-xs font-bold rounded-lg cursor-pointer ${
+                          playbackSpeed === spd
+                            ? "bg-white text-black"
+                            : "text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={togglePiP}
+                className="text-zinc-300 hover:text-white transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer hidden sm:inline-block"
+                title="Ventana flotante (PiP)"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="text-white hover:text-purple-300 transition-colors p-1.5 rounded-full hover:bg-white/10 cursor-pointer"
+                title="Pantalla Completa"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-5 h-5" />
+                ) : (
+                  <Maximize className="w-5 h-5" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
