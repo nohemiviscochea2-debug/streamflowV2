@@ -16,7 +16,9 @@ import {
 import { auth, db, formatUserPublicId, handleFirestoreError, OperationType } from "@/src/lib/firebase";
 import {
   ChatMessage,
+  ChatReplySnapshot,
   ChatThread,
+  CommunityMessage,
   ContentItem,
   FriendRequest,
   Friendship,
@@ -382,7 +384,20 @@ async function ensureChatDoc(
   return chatId;
 }
 
-export async function sendTextMessage(otherUid: string, text: string): Promise<void> {
+function sanitizeReplyTo(replyTo?: ChatReplySnapshot | null): ChatReplySnapshot | undefined {
+  if (!replyTo || !replyTo.id) return undefined;
+  return {
+    id: replyTo.id.slice(0, 128),
+    senderName: (replyTo.senderName || "Usuario").slice(0, 60),
+    text: (replyTo.text || "").slice(0, 240),
+  };
+}
+
+export async function sendTextMessage(
+  otherUid: string,
+  text: string,
+  replyTo?: ChatReplySnapshot | null
+): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error("Debes iniciar sesión.");
   const clean = text.trim().slice(0, 1000);
@@ -390,11 +405,13 @@ export async function sendTextMessage(otherUid: string, text: string): Promise<v
 
   const chatId = await ensureChatDoc(otherUid, clean);
   const msgRef = doc(collection(db, "chats", chatId, "messages"));
+  const safeReply = sanitizeReplyTo(replyTo);
   try {
     await setDoc(msgRef, {
       senderId: user.uid,
       kind: "text",
       text: clean,
+      ...(safeReply ? { replyTo: safeReply } : {}),
       reactions: {},
       createdAt: serverTimestamp(),
     });
@@ -410,7 +427,8 @@ export async function sendTextMessage(otherUid: string, text: string): Promise<v
 export async function sendSharedContentMessage(
   otherUid: string,
   item: ContentItem,
-  note?: string
+  note?: string,
+  replyTo?: ChatReplySnapshot | null
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error("Debes iniciar sesión.");
@@ -431,6 +449,7 @@ export async function sendSharedContentMessage(
   const label = item.type === "music" ? "🎵 Canción" : item.type === "series" ? "📺 Serie" : "🎬 Película";
   const text = (note?.trim() || `Te comparto: ${item.title}`).slice(0, 1000);
   const preview = `${label}: ${item.title}`.slice(0, 300);
+  const safeReply = sanitizeReplyTo(replyTo);
 
   const chatId = await ensureChatDoc(otherUid, preview);
   const msgRef = doc(collection(db, "chats", chatId, "messages"));
@@ -440,6 +459,7 @@ export async function sendSharedContentMessage(
       kind: "share_content",
       text,
       sharedContent,
+      ...(safeReply ? { replyTo: safeReply } : {}),
       reactions: {},
       createdAt: serverTimestamp(),
     });
@@ -450,6 +470,21 @@ export async function sendSharedContentMessage(
     }
     throw err;
   }
+}
+
+export async function editChatMessage(
+  chatId: string,
+  messageId: string,
+  newText: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Debes iniciar sesión.");
+  const clean = newText.trim().slice(0, 1000);
+  if (!clean) throw new Error("El mensaje no puede estar vacío.");
+  await updateDoc(doc(db, "chats", chatId, "messages", messageId), {
+    text: clean,
+    editedAt: serverTimestamp(),
+  });
 }
 
 export async function markChatRead(chatId: string): Promise<void> {
@@ -492,6 +527,170 @@ export async function toggleMessageReaction(
 
 export async function deleteChatMessage(chatId: string, messageId: string): Promise<void> {
   await deleteDoc(doc(db, "chats", chatId, "messages", messageId));
+}
+
+// ==========================================
+// General Community Chat Room
+// ==========================================
+
+async function getMySenderMeta(): Promise<{ senderName: string; senderPhotoURL: string }> {
+  const user = auth.currentUser;
+  if (!user) return { senderName: "Usuario", senderPhotoURL: "" };
+  try {
+    const snap = await getDoc(doc(db, "public_profiles", user.uid));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<PublicProfile>;
+      const rawPhoto = data.photoURL || user.photoURL || "";
+      return {
+        senderName: (data.displayName || user.displayName || "Usuario").slice(0, 60),
+        senderPhotoURL: rawPhoto.length <= 250000 ? rawPhoto : "",
+      };
+    }
+  } catch {
+    // fallback
+  }
+  const rawPhoto = user.photoURL || "";
+  return {
+    senderName: (user.displayName || "Usuario").slice(0, 60),
+    senderPhotoURL: rawPhoto.length <= 250000 ? rawPhoto : "",
+  };
+}
+
+export function subscribeToCommunityMessages(
+  cb: (messages: CommunityMessage[]) => void
+): () => void {
+  const q = query(
+    collection(db, "community_messages"),
+    orderBy("createdAt", "asc"),
+    limit(150)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CommunityMessage, "id">),
+        }))
+      );
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, "community_messages");
+      cb([]);
+    }
+  );
+}
+
+export async function sendCommunityTextMessage(
+  text: string,
+  replyTo?: ChatReplySnapshot | null
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Debes iniciar sesión para escribir en la sala general.");
+  const clean = text.trim().slice(0, 1000);
+  if (!clean) return;
+
+  const meta = await getMySenderMeta();
+  const safeReply = sanitizeReplyTo(replyTo);
+  const msgRef = doc(collection(db, "community_messages"));
+  try {
+    await setDoc(msgRef, {
+      senderId: user.uid,
+      senderName: meta.senderName,
+      ...(meta.senderPhotoURL ? { senderPhotoURL: meta.senderPhotoURL } : {}),
+      kind: "text",
+      text: clean,
+      ...(safeReply ? { replyTo: safeReply } : {}),
+      reactions: {},
+      createdAt: serverTimestamp(),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+      throw new Error("Tu cuenta está temporalmente restringida en la sala general.");
+    }
+    throw err;
+  }
+}
+
+export async function sendCommunitySharedContentMessage(
+  item: ContentItem,
+  note?: string,
+  replyTo?: ChatReplySnapshot | null
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Debes iniciar sesión.");
+
+  const safePoster =
+    item.posterUrl && item.posterUrl.startsWith("http") && item.posterUrl.length <= 2000
+      ? item.posterUrl
+      : "";
+  const sharedContent: SharedContentSnapshot = {
+    id: item.id.slice(0, 128),
+    title: item.title.slice(0, 200),
+    type: item.type,
+    category: (item.category || "General").slice(0, 80),
+    ...(safePoster ? { posterUrl: safePoster } : {}),
+  };
+
+  const meta = await getMySenderMeta();
+  const safeReply = sanitizeReplyTo(replyTo);
+  const text = (note?.trim() || `Recomiendo: ${item.title}`).slice(0, 1000);
+  const msgRef = doc(collection(db, "community_messages"));
+  try {
+    await setDoc(msgRef, {
+      senderId: user.uid,
+      senderName: meta.senderName,
+      ...(meta.senderPhotoURL ? { senderPhotoURL: meta.senderPhotoURL } : {}),
+      kind: "share_content",
+      text,
+      sharedContent,
+      ...(safeReply ? { replyTo: safeReply } : {}),
+      reactions: {},
+      createdAt: serverTimestamp(),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+      throw new Error("Tu cuenta está temporalmente restringida en la sala general.");
+    }
+    throw err;
+  }
+}
+
+export async function editCommunityMessage(
+  messageId: string,
+  newText: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Debes iniciar sesión.");
+  const clean = newText.trim().slice(0, 1000);
+  if (!clean) throw new Error("El mensaje no puede estar vacío.");
+  await updateDoc(doc(db, "community_messages", messageId), {
+    text: clean,
+    editedAt: serverTimestamp(),
+  });
+}
+
+export async function toggleCommunityReaction(
+  message: CommunityMessage,
+  emoji: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const current = { ...(message.reactions || {}) };
+  if (current[user.uid] === emoji) {
+    delete current[user.uid];
+  } else {
+    current[user.uid] = emoji;
+  }
+  await updateDoc(doc(db, "community_messages", message.id), {
+    reactions: current,
+  });
+}
+
+export async function deleteCommunityMessage(messageId: string): Promise<void> {
+  await deleteDoc(doc(db, "community_messages", messageId));
 }
 
 export function isUserOnline(lastActiveAt: any): boolean {

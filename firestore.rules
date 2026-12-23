@@ -139,6 +139,65 @@ service cloud.firestore {
         && (!('posterUrl' in sc) || (sc.posterUrl is string && sc.posterUrl.size() <= 2000));
     }
 
+    function isValidReplyTo(rt) {
+      return rt is map
+        && rt.keys().hasOnly(['id', 'senderName', 'text'])
+        && rt.id is string && rt.id.size() >= 1 && rt.id.size() <= 128
+        && rt.senderName is string && rt.senderName.size() >= 1 && rt.senderName.size() <= 60
+        && rt.text is string && rt.text.size() <= 240;
+    }
+
+    function isValidSeasonalSettings(data) {
+      return data.eventId is string
+        && data.eventId in ['none', 'christmas', 'new_year', 'halloween', 'valentine', 'day_of_dead', 'st_patrick', 'carnival', 'spring', 'summer', 'autumn', 'cinema_night']
+        && (!('bannerText' in data) || (data.bannerText is string && data.bannerText.size() <= 160))
+        && data.particlesEnabled is bool
+        && data.showGarland is bool
+        && (!('autoScheduleEnabled' in data) || data.autoScheduleEnabled is bool)
+        && (!('schedules' in data) || (data.schedules is list && data.schedules.size() <= 16 && (data.schedules.size() == 0 || data.schedules[0] is map)))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 150))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && (!('authorPhotoURL' in data) || (data.authorPhotoURL is string && data.authorPhotoURL.size() <= 250000))
+        && data.category is string && data.category in ['Recomendación', 'Reseña', 'Debate', 'Noticias', 'Música', 'General']
+        && (!('title' in data) || (data.title is string && data.title.size() <= 120))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 750000))
+        && (!('sharedContent' in data) || isValidSharedContent(data.sharedContent))
+        && data.likeUids is list && data.likeUids.size() <= 500 && (data.likeUids.size() == 0 || data.likeUids[0] is string)
+        && data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 10000
+        && (!('pinned' in data) || data.pinned is bool)
+        && (!('editedAt' in data) || data.editedAt == request.time)
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    function isValidCommunityComment(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && (!('authorPhotoURL' in data) || (data.authorPhotoURL is string && data.authorPhotoURL.size() <= 250000))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 800
+        && (!('parentCommentId' in data) || data.parentCommentId == null || (data.parentCommentId is string && data.parentCommentId.size() <= 128))
+        && (!('replyToName' in data) || data.replyToName == null || (data.replyToName is string && data.replyToName.size() <= 60))
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    function isValidFeedbackReport(data) {
+      return data.kind is string && data.kind in ['bug', 'suggestion']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 6 && data.description.size() <= 2000
+        && data.device is string && data.device in ['web', 'mobile', 'tv', 'apk']
+        && data.status is string && data.status in ['pending', 'reviewing', 'resolved']
+        && (!('createdByUid' in data) || data.createdByUid == null || (data.createdByUid is string && data.createdByUid.size() <= 128))
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 60))
+        && (!('createdByEmail' in data) || data.createdByEmail == null || (data.createdByEmail is string && data.createdByEmail.size() <= 150))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500))
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
     // Public catalog: readable by visitors; strictly writable only by verified admins
     match /content/{contentId} {
       allow read: if true;
@@ -310,17 +369,120 @@ service cloud.firestore {
         allow create: if isSignedIn() && isNotChatBanned() && isValidId(messageId)
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
           && request.resource.data.keys().hasAll(['senderId', 'kind', 'text', 'createdAt'])
-          && request.resource.data.keys().hasOnly(['senderId', 'kind', 'text', 'sharedContent', 'reactions', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'kind', 'text', 'sharedContent', 'replyTo', 'reactions', 'editedAt', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.kind in ['text', 'share_content']
           && request.resource.data.text is string && request.resource.data.text.size() <= 1000
           && (!('sharedContent' in request.resource.data) || isValidSharedContent(request.resource.data.sharedContent))
+          && (!('replyTo' in request.resource.data) || isValidReplyTo(request.resource.data.replyTo))
           && request.resource.data.createdAt == request.time;
         allow update: if isSignedIn() && isValidId(messageId)
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
-        allow delete: if isSignedIn() && resource.data.senderId == request.auth.uid;
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            || (
+              resource.data.senderId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+              && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+              && request.resource.data.editedAt == request.time
+            )
+          );
+        allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
       }
+    }
+
+    // General community chat room (signed-in users; respects chat_bans)
+    match /community_messages/{messageId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isNotChatBanned() && isValidId(messageId)
+        && request.resource.data.keys().hasAll(['senderId', 'senderName', 'kind', 'text', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderPhotoURL', 'kind', 'text', 'sharedContent', 'replyTo', 'reactions', 'editedAt', 'createdAt'])
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.senderName is string && request.resource.data.senderName.size() >= 1 && request.resource.data.senderName.size() <= 60
+        && (!('senderPhotoURL' in request.resource.data) || (request.resource.data.senderPhotoURL is string && request.resource.data.senderPhotoURL.size() <= 250000))
+        && request.resource.data.kind in ['text', 'share_content']
+        && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+        && (!('sharedContent' in request.resource.data) || isValidSharedContent(request.resource.data.sharedContent))
+        && (!('replyTo' in request.resource.data) || isValidReplyTo(request.resource.data.replyTo))
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(messageId) && (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        || (
+          resource.data.senderId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+          && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+          && request.resource.data.editedAt == request.time
+        )
+      );
+      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
+    }
+
+    // Community posts feed (public read, authenticated create, author/admin manage)
+    match /community_posts/{postId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isNotChatBanned() && isValidId(postId)
+        && isValidCommunityPost(request.resource.data)
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.keys().hasAll(['authorUid', 'authorName', 'category', 'text', 'likeUids', 'commentsCount', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+          'authorUid', 'authorName', 'authorPhotoURL', 'category', 'title', 'text',
+          'imageUrl', 'sharedContent', 'likeUids', 'commentsCount', 'pinned', 'editedAt', 'createdAt', 'updatedAt'
+        ])
+        && (!('pinned' in request.resource.data) || request.resource.data.pinned == false || isAdmin())
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(postId) && isValidCommunityPost(request.resource.data) && (
+        isAdmin()
+        || (
+          resource.data.authorUid == request.auth.uid
+          && request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['category', 'title', 'text', 'imageUrl', 'sharedContent', 'editedAt', 'updatedAt'])
+        )
+        || (
+          request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeUids'])
+        )
+        || (
+          request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+        )
+      );
+      allow delete: if isSignedIn() && isValidId(postId) && (resource.data.authorUid == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isSignedIn() && isNotChatBanned() && isValidId(commentId)
+          && isValidCommunityComment(request.resource.data)
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['authorUid', 'authorName', 'authorPhotoURL', 'text', 'parentCommentId', 'replyToName', 'createdAt', 'updatedAt'])
+          && exists(/databases/$(database)/documents/community_posts/$(postId))
+          && request.resource.data.createdAt == request.time;
+        allow update: if isSignedIn() && isValidId(commentId) && isValidCommunityComment(request.resource.data)
+          && resource.data.authorUid == request.auth.uid
+          && request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(commentId) && (resource.data.authorUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Bug reports & suggestions (strictly PII-isolated: only author or admin can read)
+    match /feedback_reports/{reportId} {
+      allow get: if isSignedIn() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isValidFeedbackReport(request.resource.data)
+        && request.resource.data.keys().hasAll(['kind', 'title', 'description', 'device', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'description', 'device', 'status', 'createdByUid', 'createdByName', 'createdByEmail', 'createdAt'])
+        && request.resource.data.status == 'pending'
+        && (
+          (isSignedIn() && request.resource.data.createdByUid == request.auth.uid)
+          || (!isSignedIn() && (!('createdByUid' in request.resource.data) || request.resource.data.createdByUid == null))
+        )
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(reportId)
+        && isValidFeedbackReport(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reportId);
     }
 
     // Private playback progress: strictly isolated to the signed-in owner
@@ -383,6 +545,20 @@ service cloud.firestore {
         && request.resource.data.bannedBy is string && request.resource.data.bannedBy.size() <= 150
         && request.resource.data.createdAt == request.time;
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Public global seasonal celebration settings (strictly writable only by verified admins)
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'seasonal_event' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) && settingId == 'seasonal_event'
+        && isValidSeasonalSettings(request.resource.data)
+        && request.resource.data.keys().hasAll(['eventId', 'particlesEnabled', 'showGarland', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['eventId', 'bannerText', 'particlesEnabled', 'showGarland', 'autoScheduleEnabled', 'schedules', 'updatedBy', 'updatedAt']);
+      allow update: if isAdmin() && isValidId(settingId) && settingId == 'seasonal_event'
+        && isValidSeasonalSettings(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eventId', 'bannerText', 'particlesEnabled', 'showGarland', 'autoScheduleEnabled', 'schedules', 'updatedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(settingId);
     }
 
     // Test connection document

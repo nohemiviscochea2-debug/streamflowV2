@@ -25,6 +25,39 @@ export type ContentType = "movie" | "series" | "music";
 
 export type AccentTheme = "red" | "blue" | "purple" | "silver";
 
+export type SeasonalEventId =
+  | "none"
+  | "christmas"
+  | "new_year"
+  | "halloween"
+  | "valentine"
+  | "day_of_dead"
+  | "st_patrick"
+  | "carnival"
+  | "spring"
+  | "summer"
+  | "autumn"
+  | "cinema_night";
+
+export interface SeasonalScheduleRule {
+  id: string;
+  eventId: Exclude<SeasonalEventId, "none">;
+  startMonthDay: string; // "MM-DD"
+  endMonthDay: string; // "MM-DD" (supports year-wrap like "12-20" -> "01-05")
+  bannerText?: string;
+}
+
+export interface SeasonalEventConfig {
+  eventId: SeasonalEventId;
+  bannerText?: string;
+  particlesEnabled: boolean;
+  showGarland: boolean;
+  autoScheduleEnabled?: boolean;
+  schedules?: SeasonalScheduleRule[];
+  updatedBy?: string;
+  updatedAt?: any;
+}
+
 export interface ContentItem {
   id: string;
   title: string;
@@ -157,14 +190,87 @@ export interface ChatThread {
   unreadBy?: Record<string, number>;
 }
 
+export interface ChatReplySnapshot {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;
   kind: "text" | "share_content";
   text: string;
   sharedContent?: SharedContentSnapshot;
+  replyTo?: ChatReplySnapshot;
   reactions?: Record<string, string>;
+  editedAt?: any;
   createdAt: any;
+}
+
+export interface CommunityMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderPhotoURL?: string;
+  kind: "text" | "share_content";
+  text: string;
+  sharedContent?: SharedContentSnapshot;
+  replyTo?: ChatReplySnapshot;
+  reactions?: Record<string, string>;
+  editedAt?: any;
+  createdAt: any;
+}
+
+export type PostCategory = "Recomendación" | "Reseña" | "Debate" | "Noticias" | "Música" | "General";
+
+export interface CommunityPost {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorPhotoURL?: string;
+  category: PostCategory;
+  title?: string;
+  text: string;
+  imageUrl?: string;
+  sharedContent?: SharedContentSnapshot;
+  likeUids: string[];
+  commentsCount: number;
+  pinned?: boolean;
+  editedAt?: any;
+  createdAt: any;
+  updatedAt?: any;
+}
+
+export interface CommunityComment {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorPhotoURL?: string;
+  text: string;
+  parentCommentId?: string | null;
+  replyToName?: string | null;
+  createdAt: any;
+  updatedAt?: any;
+}
+
+export type FeedbackKind = "bug" | "suggestion";
+export type FeedbackDevice = "web" | "mobile" | "tv" | "apk";
+export type FeedbackStatus = "pending" | "reviewing" | "resolved";
+
+export interface FeedbackReport {
+  id: string;
+  kind: FeedbackKind;
+  title: string;
+  description: string;
+  device: FeedbackDevice;
+  status: FeedbackStatus;
+  createdByUid?: string | null;
+  createdByName?: string;
+  createdByEmail?: string | null;
+  adminNote?: string;
+  createdAt: any;
+  updatedAt?: any;
 }
 
 export interface AppAnnouncement {

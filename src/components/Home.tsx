@@ -39,6 +39,8 @@ import {
   Send,
   Home as HomeIcon,
   User as UserIcon,
+  MessageSquareText,
+  LifeBuoy,
 } from "lucide-react";
 import { isAdminEmail, getAuthErrorMessage } from "@/src/lib/firebase";
 import { signInOrLinkWithGoogleSmart } from "@/src/lib/nativeAuth";
@@ -123,6 +125,7 @@ import { useNavigate } from "react-router-dom";
 import { User } from "firebase/auth";
 import { useTVNavigation } from "@/src/hooks/useTVNavigation";
 import { PWAInstallButton } from "./PWAInstallButton";
+import { SeasonalGreetingBanner, SeasonalHeaderTrim } from "./SeasonalOverlay";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicAmbientBackdrop from "@/src/assets/images/music_ambient_backdrop_1795705631530.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
@@ -957,6 +960,12 @@ export default function Home({
                   {tab.label}
                 </button>
               ))}
+              <a
+                href="./publicaciones.html"
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-zinc-400 hover:text-white transition-colors whitespace-nowrap"
+              >
+                Publicaciones
+              </a>
             </div>
           </div>
 
@@ -1141,7 +1150,13 @@ export default function Home({
             </button>
           </div>
         )}
+        <SeasonalHeaderTrim />
       </nav>
+
+      {/* Festive seasonal greeting banner when enabled by admin */}
+      <div className="pt-[calc(3.5rem+env(safe-area-inset-top))] sm:pt-[calc(4rem+env(safe-area-inset-top))] -mb-14 sm:-mb-16 relative z-30 empty:hidden">
+        <SeasonalGreetingBanner />
+      </div>
 
       {/* Share confirmation toast */}
       <AnimatePresence>
@@ -2119,29 +2134,37 @@ export default function Home({
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-5 font-semibold text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab("privacy");
-                setLegalOpen(true);
-              }}
-              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+            <a
+              href="./publicaciones.html"
+              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-zinc-300" />
+              <span>Publicaciones</span>
+            </a>
+
+            <a
+              href="./soporte.html"
+              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5"
+            >
+              <LifeBuoy className="w-3.5 h-3.5 text-zinc-300" />
+              <span>Soporte y FAQ</span>
+            </a>
+
+            <a
+              href="./legal.html#privacidad"
+              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5"
             >
               <Shield className="w-3.5 h-3.5 text-zinc-300" />
               <span>Privacidad</span>
-            </button>
+            </a>
 
-            <button
-              type="button"
-              onClick={() => {
-                setLegalTab("terms");
-                setLegalOpen(true);
-              }}
-              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+            <a
+              href="./legal.html#terminos"
+              className="text-zinc-400 hover:text-white transition-colors flex items-center gap-1.5"
             >
               <FileText className="w-3.5 h-3.5 text-zinc-300" />
               <span>Términos</span>
-            </button>
+            </a>
 
             <button
               type="button"
@@ -2171,7 +2194,7 @@ export default function Home({
         aria-label="Navegación móvil"
         className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-black/92 backdrop-blur-2xl border-t border-white/12 pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
           <button
             type="button"
             onClick={() => {
@@ -2202,6 +2225,14 @@ export default function Home({
             <Search className="w-5 h-5" />
             <span>Buscar</span>
           </button>
+
+          <a
+            href="./publicaciones.html"
+            className="min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors text-zinc-500 hover:text-white"
+          >
+            <MessageSquareText className="w-5 h-5" />
+            <span>Muro</span>
+          </a>
 
           <button
             type="button"

@@ -13,6 +13,8 @@ import CustomCursor from "./components/CustomCursor";
 import StarfieldBackground from "./components/StarfieldBackground";
 import BrandLogo from "./components/BrandLogo";
 import SplashLoader from "./components/SplashLoader";
+import { SeasonalCanvasOverlay } from "./components/SeasonalOverlay";
+import { startSeasonalSync } from "./lib/seasonal";
 import { getCatalogSnapshot, subscribeToCatalog } from "./lib/catalogCache";
 import {
   isSuperAdminEmail,
@@ -485,6 +487,7 @@ export default function App() {
 
   useEffect(() => {
     initAccentTheme();
+    startSeasonalSync();
     let lastUid: string | null = null;
     const unsubscribe = onIdTokenChanged(auth, (u) => {
       const nextUid = u?.uid ?? null;
@@ -513,6 +516,7 @@ export default function App() {
       <div className="min-h-screen bg-black text-white relative">
         <SplashLoader ready={catalogReady} />
         <StarfieldBackground />
+        <SeasonalCanvasOverlay />
         <CustomCursor />
         <Router>
           <AppRoutes user={user} authLoading={authLoading} logout={logout} />

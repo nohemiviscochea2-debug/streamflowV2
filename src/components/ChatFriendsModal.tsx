@@ -21,10 +21,17 @@ import {
   Share2,
   Loader2,
   Clock,
+  Reply,
+  Pencil,
+  Smile,
+  ArrowDown,
+  Globe,
 } from "lucide-react";
 import {
   ChatMessage,
+  ChatReplySnapshot,
   ChatThread,
+  CommunityMessage,
   ContentItem,
   FriendRequest,
   Friendship,
@@ -36,17 +43,24 @@ import {
   cancelFriendRequest,
   declineFriendRequest,
   deleteChatMessage,
+  deleteCommunityMessage,
+  editChatMessage,
+  editCommunityMessage,
   fetchPublicProfilesByUids,
   formatShortTimestamp,
   isUserOnline,
   markChatRead,
   removeFriend,
   searchPublicProfiles,
+  sendCommunitySharedContentMessage,
+  sendCommunityTextMessage,
   sendFriendRequest,
   sendSharedContentMessage,
   sendTextMessage,
   subscribeToChatMessages,
+  subscribeToCommunityMessages,
   toggleBlockFriend,
+  toggleCommunityReaction,
   toggleMessageReaction,
 } from "@/src/lib/social";
 import { formatUserPublicId } from "@/src/lib/firebase";
@@ -65,11 +79,23 @@ interface ChatFriendsModalProps {
   incomingRequests: FriendRequest[];
   outgoingRequests: FriendRequest[];
   chats: ChatThread[];
-  initialTab?: "chats" | "friends" | "requests" | "search";
+  initialTab?: "chats" | "community" | "friends" | "requests" | "search";
   initialChatUid?: string | null;
 }
 
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥"];
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "😮", "🎉"];
+const COMPOSER_EMOJIS = [
+  "😀", "😂", "😍", "🔥", "❤️", "👍", "👏", "🎉",
+  "🎬", "🍿", "🎵", "📺", "😮", "😢", "💯", "✨",
+  "🤩", "😎", "🙌", "🤯",
+];
+
+type TabId = "chats" | "community" | "friends" | "requests" | "search";
+
+type UnifiedMsg = (ChatMessage | CommunityMessage) & {
+  senderName?: string;
+  senderPhotoURL?: string;
+};
 
 export default function ChatFriendsModal({
   isOpen,
@@ -85,16 +111,26 @@ export default function ChatFriendsModal({
   initialTab = "chats",
   initialChatUid = null,
 }: ChatFriendsModalProps) {
-  const [tab, setTab] = useState<"chats" | "friends" | "requests" | "search">(initialTab);
+  const [tab, setTab] = useState<TabId>(initialTab);
   const [profiles, setProfiles] = useState<Record<string, PublicProfile>>({});
   const [activeFriendUid, setActiveFriendUid] = useState<string | null>(initialChatUid);
+  const [isCommunityActive, setIsCommunityActive] = useState(initialTab === "community");
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [communityMessages, setCommunityMessages] = useState<CommunityMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [showSharePicker, setShowSharePicker] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [shareQuery, setShareQuery] = useState("");
-  const [reactionTargetId, setReactionTargetId] = useState<string | null>(null);
+  const [actionTargetId, setActionTargetId] = useState<string | null>(null);
+
+  // Reply & edit state
+  const [replyTarget, setReplyTarget] = useState<ChatReplySnapshot | null>(null);
+  const [editingMsg, setEditingMsg] = useState<{ id: string; text: string } | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // Search users state
   const [userQuery, setUserQuery] = useState("");
@@ -103,15 +139,37 @@ export default function ChatFriendsModal({
   const [actionBusyUid, setActionBusyUid] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const isNearBottomRef = useRef(true);
   const myFriendCode = useMemo(() => formatUserPublicId(user?.uid), [user?.uid]);
 
   useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
-      if (initialChatUid) setActiveFriendUid(initialChatUid);
+      if (initialTab === "community") {
+        setIsCommunityActive(true);
+        setActiveFriendUid(null);
+      } else if (initialChatUid) {
+        setActiveFriendUid(initialChatUid);
+        setIsCommunityActive(false);
+      }
+      setChatError(null);
     }
   }, [isOpen, initialTab, initialChatUid]);
+
+  // Clear reply/edit when switching conversation
+  useEffect(() => {
+    setReplyTarget(null);
+    setEditingMsg(null);
+    setActionTargetId(null);
+    setShowEmojiPicker(false);
+    setShowSharePicker(false);
+    setChatError(null);
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+  }, [activeFriendUid, isCommunityActive]);
 
   // Fetch public profiles for friends, chats & requests
   useEffect(() => {
@@ -130,11 +188,11 @@ export default function ChatFriendsModal({
   }, [isOpen, user, friendships, chats, incomingRequests, outgoingRequests, activeFriendUid]);
 
   const activeChatId = useMemo(
-    () => (user && activeFriendUid ? buildPairId(user.uid, activeFriendUid) : null),
-    [user, activeFriendUid]
+    () => (user && activeFriendUid && !isCommunityActive ? buildPairId(user.uid, activeFriendUid) : null),
+    [user, activeFriendUid, isCommunityActive]
   );
 
-  // Subscribe to messages for the active chat
+  // Subscribe to 1-to-1 chat messages
   useEffect(() => {
     if (!isOpen || !activeChatId || !user) {
       setMessages([]);
@@ -148,11 +206,22 @@ export default function ChatFriendsModal({
     return () => unsub();
   }, [isOpen, activeChatId, user]);
 
+  // Subscribe to general community chat messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, activeFriendUid]);
+    if (!isOpen || !user || !isCommunityActive) return;
+    const unsub = subscribeToCommunityMessages(setCommunityMessages);
+    return () => unsub();
+  }, [isOpen, user, isCommunityActive]);
 
-  // Load initial user directory when opening Search tab
+  const visibleMessages: UnifiedMsg[] = isCommunityActive ? communityMessages : messages;
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [visibleMessages.length, activeFriendUid, isCommunityActive]);
+
+  // Load user directory when opening Search tab
   useEffect(() => {
     if (!isOpen || !user || tab !== "search") return;
     let cancelled = false;
@@ -190,10 +259,10 @@ export default function ChatFriendsModal({
   );
 
   const activeFriendship = useMemo(() => {
-    if (!user || !activeFriendUid) return null;
+    if (!user || !activeFriendUid || isCommunityActive) return null;
     const pId = buildPairId(user.uid, activeFriendUid);
     return friendships.find((f) => f.id === pId) || null;
-  }, [friendships, user, activeFriendUid]);
+  }, [friendships, user, activeFriendUid, isCommunityActive]);
 
   const totalUnread = useMemo(() => {
     if (!user) return 0;
@@ -213,21 +282,110 @@ export default function ChatFriendsModal({
     return list.slice(0, 18);
   }, [catalog, shareQuery]);
 
+  const activePaneOpen = isCommunityActive || Boolean(activeFriendUid);
+  const activeProfile = activeFriendUid ? profiles[activeFriendUid] : null;
+  const activeName = isCommunityActive
+    ? "Sala General"
+    : activeProfile?.displayName || "Amigo";
+
+  const handleScrollMessages = () => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance < 90;
+    isNearBottomRef.current = near;
+    setShowScrollBottom(!near);
+  };
+
+  const scrollToBottom = () => {
+    isNearBottomRef.current = true;
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    setShowScrollBottom(false);
+  };
+
+  const jumpToMessage = (messageId: string) => {
+    const node = document.getElementById(`sf-msg-${messageId}`);
+    if (!node) return;
+    node.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedId(messageId);
+    setTimeout(() => setHighlightedId((prev) => (prev === messageId ? null : prev)), 1400);
+  };
+
+  const startReply = (msg: UnifiedMsg) => {
+    const senderName =
+      msg.senderId === user?.uid
+        ? "Tú"
+        : isCommunityActive
+        ? msg.senderName || "Usuario"
+        : activeName;
+    setReplyTarget({
+      id: msg.id,
+      senderName: senderName.slice(0, 60),
+      text: (msg.text || "").slice(0, 240),
+    });
+    setEditingMsg(null);
+    setActionTargetId(null);
+    composerInputRef.current?.focus();
+  };
+
+  const startEdit = (msg: UnifiedMsg) => {
+    setEditingMsg({ id: msg.id, text: msg.text });
+    setDraft(msg.text);
+    setReplyTarget(null);
+    setActionTargetId(null);
+    setShowEmojiPicker(false);
+    setShowSharePicker(false);
+    composerInputRef.current?.focus();
+  };
+
+  const cancelEditOrReply = () => {
+    if (editingMsg) {
+      setEditingMsg(null);
+      setDraft("");
+    }
+    setReplyTarget(null);
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    setDraft((prev) => `${prev}${emoji}`.slice(0, 1000));
+    composerInputRef.current?.focus();
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFriendUid || !draft.trim() || sending) return;
-    if (activeFriendship?.blockedBy) {
+    if (!activePaneOpen || !draft.trim() || sending) return;
+    if (!isCommunityActive && activeFriendship?.blockedBy) {
       setChatError("Esta conversación está bloqueada.");
       return;
     }
+
     const text = draft;
-    setDraft("");
     setSending(true);
     setChatError(null);
+    setShowEmojiPicker(false);
+
     try {
-      await sendTextMessage(activeFriendUid, text);
+      if (editingMsg) {
+        if (isCommunityActive) {
+          await editCommunityMessage(editingMsg.id, text);
+        } else if (activeChatId) {
+          await editChatMessage(activeChatId, editingMsg.id, text);
+        }
+        setEditingMsg(null);
+        setDraft("");
+      } else {
+        const replySnapshot = replyTarget;
+        setDraft("");
+        setReplyTarget(null);
+        isNearBottomRef.current = true;
+        if (isCommunityActive) {
+          await sendCommunityTextMessage(text, replySnapshot);
+        } else if (activeFriendUid) {
+          await sendTextMessage(activeFriendUid, text, replySnapshot);
+        }
+      }
     } catch (err: any) {
-      setDraft(text);
+      if (!editingMsg) setDraft(text);
       setChatError(err?.message || "No se pudo enviar el mensaje.");
     } finally {
       setSending(false);
@@ -235,14 +393,47 @@ export default function ChatFriendsModal({
   };
 
   const handleShareCatalogItem = async (item: ContentItem) => {
-    if (!activeFriendUid) return;
+    if (!activePaneOpen) return;
+    const replySnapshot = replyTarget;
     setShowSharePicker(false);
     setShareQuery("");
+    setReplyTarget(null);
     setChatError(null);
+    isNearBottomRef.current = true;
     try {
-      await sendSharedContentMessage(activeFriendUid, item);
+      if (isCommunityActive) {
+        await sendCommunitySharedContentMessage(item, undefined, replySnapshot);
+      } else if (activeFriendUid) {
+        await sendSharedContentMessage(activeFriendUid, item, undefined, replySnapshot);
+      }
     } catch (err: any) {
       setChatError(err?.message || "No se pudo compartir el título.");
+    }
+  };
+
+  const handleReact = async (msg: UnifiedMsg, emoji: string) => {
+    setActionTargetId(null);
+    try {
+      if (isCommunityActive) {
+        await toggleCommunityReaction(msg as CommunityMessage, emoji);
+      } else if (activeChatId) {
+        await toggleMessageReaction(activeChatId, msg as ChatMessage, emoji);
+      }
+    } catch (err: any) {
+      setChatError(err?.message || "No se pudo agregar la reacción.");
+    }
+  };
+
+  const handleDeleteMsg = async (msg: UnifiedMsg) => {
+    setActionTargetId(null);
+    try {
+      if (isCommunityActive) {
+        await deleteCommunityMessage(msg.id);
+      } else if (activeChatId) {
+        await deleteChatMessage(activeChatId, msg.id);
+      }
+    } catch (err: any) {
+      setChatError(err?.message || "No se pudo borrar el mensaje.");
     }
   };
 
@@ -269,10 +460,20 @@ export default function ChatFriendsModal({
   };
 
   const renderAvatar = (name: string, photoURL?: string, online?: boolean, size = "md") => {
-    const dim = size === "sm" ? "w-9 h-9 text-xs" : size === "lg" ? "w-11 h-11 text-sm" : "w-10 h-10 text-xs";
+    const dim =
+      size === "sm"
+        ? "w-8 h-8 text-[11px]"
+        : size === "lg"
+        ? "w-11 h-11 text-sm"
+        : "w-10 h-10 text-xs";
     const initial = (name || "U").trim().charAt(0).toUpperCase();
     return (
-      <div className={cn("relative rounded-full bg-zinc-900 border border-white/15 flex items-center justify-center font-bold text-white shrink-0 overflow-hidden", dim)}>
+      <div
+        className={cn(
+          "relative rounded-full bg-zinc-900 border border-white/15 flex items-center justify-center font-bold text-white shrink-0 overflow-hidden",
+          dim
+        )}
+      >
         {photoURL ? (
           <img
             src={photoURL}
@@ -286,15 +487,24 @@ export default function ChatFriendsModal({
         {online && (
           <span
             title="En línea"
-            className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-white ring-2 ring-black"
+            className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-black"
           />
         )}
       </div>
     );
   };
 
-  const activeProfile = activeFriendUid ? profiles[activeFriendUid] : null;
-  const activeName = activeProfile?.displayName || "Amigo";
+  const openFriendChat = (uid: string) => {
+    setIsCommunityActive(false);
+    setActiveFriendUid(uid);
+    setTab("chats");
+  };
+
+  const openCommunityRoom = () => {
+    setActiveFriendUid(null);
+    setIsCommunityActive(true);
+    setTab("community");
+  };
 
   return (
     <AnimatePresence>
@@ -313,7 +523,7 @@ export default function ChatFriendsModal({
             exit={{ y: 32, opacity: 0, scale: 0.98 }}
             transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-4xl h-[92dvh] sm:h-[80vh] sm:max-h-[720px] bg-[#0a0a0c] border-t sm:border border-white/14 rounded-t-3xl sm:rounded-3xl shadow-[0_30px_90px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden"
+            className="w-full sm:max-w-5xl h-[92dvh] sm:h-[82vh] sm:max-h-[740px] bg-[#0a0a0c] border-t sm:border border-white/14 rounded-t-3xl sm:rounded-3xl shadow-[0_30px_90px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden"
           >
             {/* Mobile drag handle */}
             <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-[#0a0a0c] shrink-0">
@@ -323,12 +533,12 @@ export default function ChatFriendsModal({
             {/* Header */}
             <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl accent-bg accent-fg flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl accent-bg accent-fg flex items-center justify-center shrink-0">
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-lg font-black text-white leading-tight truncate">
-                    Chat y Amigos
+                    Chat y Comunidad
                   </h2>
                   {user && (
                     <button
@@ -337,20 +547,29 @@ export default function ChatFriendsModal({
                       className="flex items-center gap-1 text-[11px] font-mono text-zinc-400 hover:text-white cursor-pointer"
                     >
                       <span>Tu código: {myFriendCode}</span>
-                      {copiedCode ? <Check className="w-3 h-3 text-white" /> : <Copy className="w-3 h-3" />}
+                      {copiedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                     </button>
                   )}
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
-                aria-label="Cerrar chat"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="./publicaciones.html"
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white/6 hover:bg-white/12 border border-white/12 text-xs font-bold text-zinc-200 hover:text-white transition-colors"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Publicaciones</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Cerrar chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {!user ? (
@@ -360,10 +579,10 @@ export default function ChatFriendsModal({
                 </div>
                 <div className="space-y-1.5 max-w-sm">
                   <h3 className="text-lg font-black text-white">
-                    Conecta con tus amigos
+                    Conecta con la comunidad
                   </h3>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Inicia sesión para agregar amigos por nombre o código, chatear en tiempo real y compartir películas, series o canciones.
+                    Inicia sesión para entrar a la Sala General, responder mensajes con citas y emojis, agregar amigos y compartir películas, series o música.
                   </p>
                 </div>
                 <button
@@ -379,20 +598,21 @@ export default function ChatFriendsModal({
               </div>
             ) : (
               <div className="flex-1 flex min-h-0 overflow-hidden">
-                {/* Left Sidebar (Tabs + Lists) */}
+                {/* Left Sidebar */}
                 <div
                   className={cn(
                     "w-full md:w-80 border-r border-white/10 flex flex-col min-h-0 bg-black/40",
-                    activeFriendUid ? "hidden md:flex" : "flex"
+                    activePaneOpen ? "hidden md:flex" : "flex"
                   )}
                 >
-                  {/* Segmented Navigation */}
-                  <div className="grid grid-cols-4 gap-1 p-2 border-b border-white/8 shrink-0">
+                  {/* Tabs */}
+                  <div className="grid grid-cols-5 gap-1 p-2 border-b border-white/8 shrink-0">
                     {[
-                      { id: "chats" as const, label: "Chats", icon: MessageSquare, count: totalUnread },
-                      { id: "friends" as const, label: "Amigos", icon: Users, count: 0 },
-                      { id: "requests" as const, label: "Solic.", icon: Clock, count: incomingRequests.length },
-                      { id: "search" as const, label: "Buscar", icon: UserPlus, count: 0 },
+                      { id: "chats" as TabId, label: "Chats", icon: MessageSquare, count: totalUnread },
+                      { id: "community" as TabId, label: "Sala", icon: Globe, count: 0 },
+                      { id: "friends" as TabId, label: "Amigos", icon: Users, count: 0 },
+                      { id: "requests" as TabId, label: "Solic.", icon: Clock, count: incomingRequests.length },
+                      { id: "search" as TabId, label: "Buscar", icon: UserPlus, count: 0 },
                     ].map((t) => {
                       const Icon = t.icon;
                       const active = tab === t.id;
@@ -400,9 +620,16 @@ export default function ChatFriendsModal({
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => setTab(t.id)}
+                          onClick={() => {
+                            if (t.id === "community") {
+                              openCommunityRoom();
+                            } else {
+                              setTab(t.id);
+                              if (isCommunityActive) setIsCommunityActive(false);
+                            }
+                          }}
                           className={cn(
-                            "relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-bold transition-colors cursor-pointer",
+                            "relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-bold transition-colors cursor-pointer",
                             active
                               ? "accent-bg accent-fg"
                               : "text-zinc-400 hover:text-white hover:bg-white/6"
@@ -413,7 +640,7 @@ export default function ChatFriendsModal({
                           {t.count > 0 && (
                             <span
                               className={cn(
-                                "absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center tabular-nums",
+                                "absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-black flex items-center justify-center tabular-nums",
                                 active ? "bg-black text-white" : "accent-bg accent-fg"
                               )}
                             >
@@ -429,11 +656,35 @@ export default function ChatFriendsModal({
                   <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1.5">
                     {tab === "chats" && (
                       <>
+                        {/* Pinned entry to General Community Room */}
+                        <button
+                          type="button"
+                          onClick={openCommunityRoom}
+                          className={cn(
+                            "w-full min-h-[60px] flex items-center gap-3 p-2.5 rounded-2xl text-left transition-colors cursor-pointer border",
+                            isCommunityActive
+                              ? "bg-white/10 border-white/25"
+                              : "bg-white/[0.03] border-white/10 hover:bg-white/8"
+                          )}
+                        >
+                          <div className="w-10 h-10 rounded-full accent-bg accent-fg flex items-center justify-center shrink-0">
+                            <Globe className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className="text-sm font-bold text-white truncate">
+                              Sala General
+                            </p>
+                            <p className="text-xs text-zinc-400 truncate">
+                              Chat abierto de la comunidad
+                            </p>
+                          </div>
+                        </button>
+
                         {chats.length === 0 ? (
-                          <div className="py-12 px-4 text-center space-y-3">
+                          <div className="py-10 px-4 text-center space-y-3">
                             <MessageSquare className="w-8 h-8 text-zinc-700 mx-auto" />
                             <p className="text-xs text-zinc-400">
-                              Aún no tienes conversaciones. Agrega un amigo para empezar.
+                              Aún no tienes chats privados. Agrega un amigo o habla en la Sala General.
                             </p>
                             <button
                               type="button"
@@ -448,12 +699,12 @@ export default function ChatFriendsModal({
                             const otherUid = thread.participants.find((id) => id !== user.uid) || "";
                             const prof = profiles[otherUid];
                             const unread = Number(thread.unreadBy?.[user.uid] || 0);
-                            const isSelected = activeFriendUid === otherUid;
+                            const isSelected = !isCommunityActive && activeFriendUid === otherUid;
                             return (
                               <button
                                 key={thread.id}
                                 type="button"
-                                onClick={() => setActiveFriendUid(otherUid)}
+                                onClick={() => openFriendChat(otherUid)}
                                 className={cn(
                                   "w-full min-h-[60px] flex items-center gap-3 p-2.5 rounded-2xl text-left transition-colors cursor-pointer border",
                                   isSelected
@@ -494,6 +745,30 @@ export default function ChatFriendsModal({
                       </>
                     )}
 
+                    {tab === "community" && (
+                      <div className="p-3 space-y-3">
+                        <div className="p-3.5 rounded-2xl bg-[#111114] border border-white/12 space-y-2">
+                          <div className="flex items-center gap-2 text-white font-bold text-sm">
+                            <Globe className="w-4 h-4 accent-solid-text" />
+                            <span>Sala General</span>
+                          </div>
+                          <p className="text-xs text-zinc-400 leading-relaxed">
+                            Conversa en tiempo real con todos los usuarios de StreamFlow. Puedes citar mensajes, reaccionar con emojis, editar tus mensajes y recomendar títulos del catálogo.
+                          </p>
+                          <p className="text-[11px] text-zinc-500 font-mono tabular-nums">
+                            {communityMessages.length} mensajes recientes
+                          </p>
+                        </div>
+                        <a
+                          href="./publicaciones.html"
+                          className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-bold text-white transition-colors"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Ir a Publicaciones</span>
+                        </a>
+                      </div>
+                    )}
+
                     {tab === "friends" && (
                       <>
                         {friendships.length === 0 ? (
@@ -531,11 +806,8 @@ export default function ChatFriendsModal({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setActiveFriendUid(otherUid);
-                                    setTab("chats");
-                                  }}
-                                  className="min-h-[38px] px-3 rounded-xl accent-btn text-xs font-bold cursor-pointer shrink-0"
+                                  onClick={() => openFriendChat(otherUid)}
+                                  className="min-h-[40px] px-3.5 rounded-xl accent-btn text-xs font-bold cursor-pointer shrink-0"
                                 >
                                   Chat
                                 </button>
@@ -585,7 +857,7 @@ export default function ChatFriendsModal({
                                         setActionBusyUid(null);
                                       }
                                     }}
-                                    className="min-h-[38px] rounded-xl accent-btn text-xs font-bold cursor-pointer"
+                                    className="min-h-[40px] rounded-xl accent-btn text-xs font-bold cursor-pointer"
                                   >
                                     Aceptar
                                   </button>
@@ -600,7 +872,7 @@ export default function ChatFriendsModal({
                                         setActionBusyUid(null);
                                       }
                                     }}
-                                    className="min-h-[38px] rounded-xl bg-white/8 hover:bg-white/14 text-zinc-200 text-xs font-bold cursor-pointer"
+                                    className="min-h-[40px] rounded-xl bg-white/8 hover:bg-white/14 text-zinc-200 text-xs font-bold cursor-pointer"
                                   >
                                     Rechazar
                                   </button>
@@ -633,7 +905,7 @@ export default function ChatFriendsModal({
                                 <button
                                   type="button"
                                   onClick={() => cancelFriendRequest(req.id)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-white/6 hover:bg-white/14 text-[11px] text-zinc-300 font-bold cursor-pointer"
+                                  className="min-h-[36px] px-3 rounded-lg bg-white/6 hover:bg-white/14 text-[11px] text-zinc-300 font-bold cursor-pointer"
                                 >
                                   Cancelar
                                 </button>
@@ -694,11 +966,8 @@ export default function ChatFriendsModal({
                                   {isFriend ? (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setActiveFriendUid(person.uid);
-                                        setTab("chats");
-                                      }}
-                                      className="px-3 py-1.5 rounded-xl accent-bg accent-fg text-[11px] font-bold cursor-pointer"
+                                      onClick={() => openFriendChat(person.uid)}
+                                      className="min-h-[36px] px-3 rounded-xl accent-bg accent-fg text-[11px] font-bold cursor-pointer"
                                     >
                                       Chat
                                     </button>
@@ -706,7 +975,7 @@ export default function ChatFriendsModal({
                                     <button
                                       type="button"
                                       onClick={() => setTab("requests")}
-                                      className="px-3 py-1.5 rounded-xl bg-white/15 text-white text-[11px] font-bold cursor-pointer"
+                                      className="min-h-[36px] px-3 rounded-xl bg-white/15 text-white text-[11px] font-bold cursor-pointer"
                                     >
                                       Responder
                                     </button>
@@ -728,7 +997,7 @@ export default function ChatFriendsModal({
                                           setActionBusyUid(null);
                                         }
                                       }}
-                                      className="min-h-[34px] px-3 rounded-xl accent-btn text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                                      className="min-h-[36px] px-3 rounded-xl accent-btn text-[11px] font-bold cursor-pointer flex items-center gap-1"
                                     >
                                       <UserPlus className="w-3 h-3" /> Agregar
                                     </button>
@@ -743,22 +1012,32 @@ export default function ChatFriendsModal({
                   </div>
                 </div>
 
-                {/* Right Pane: Active 1-to-1 Chat */}
+                {/* Right Pane: Active 1-to-1 or General Community Room */}
                 <div
                   className={cn(
-                    "flex-1 flex flex-col min-h-0 bg-black",
-                    activeFriendUid ? "flex" : "hidden md:flex"
+                    "relative flex-1 flex flex-col min-h-0 bg-black",
+                    activePaneOpen ? "flex" : "hidden md:flex"
                   )}
                 >
-                  {!activeFriendUid ? (
-                    <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+                  {!activePaneOpen ? (
+                    <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
                       <MessageSquare className="w-10 h-10 text-zinc-700" />
-                      <p className="text-sm font-bold text-zinc-300">
-                        Elige un amigo para conversar
-                      </p>
-                      <p className="text-xs text-zinc-500 max-w-xs">
-                        Comparte películas, series y canciones al instante dentro del chat.
-                      </p>
+                      <div className="space-y-1">
+                        <p className="text-sm font-bold text-zinc-200">
+                          Elige un amigo o entra a la Sala General
+                        </p>
+                        <p className="text-xs text-zinc-500 max-w-xs">
+                          Responde con citas, usa emojis rápidos, edita tus mensajes y comparte películas, series o canciones.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openCommunityRoom}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full accent-btn text-xs font-black cursor-pointer"
+                      >
+                        <Globe className="w-4 h-4" />
+                        <span>Entrar a la Sala General</span>
+                      </button>
                     </div>
                   ) : (
                     <>
@@ -767,24 +1046,35 @@ export default function ChatFriendsModal({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <button
                             type="button"
-                            onClick={() => setActiveFriendUid(null)}
+                            onClick={() => {
+                              setActiveFriendUid(null);
+                              setIsCommunityActive(false);
+                            }}
                             className="md:hidden w-10 h-10 rounded-xl bg-white/6 flex items-center justify-center text-white shrink-0 cursor-pointer"
                             aria-label="Volver a la lista"
                           >
                             <ChevronLeft className="w-5 h-5" />
                           </button>
-                          {renderAvatar(
-                            activeName,
-                            activeProfile?.photoURL,
-                            isUserOnline(activeProfile?.lastActiveAt),
-                            "sm"
+                          {isCommunityActive ? (
+                            <div className="w-9 h-9 rounded-full accent-bg accent-fg flex items-center justify-center shrink-0">
+                              <Globe className="w-4 h-4" />
+                            </div>
+                          ) : (
+                            renderAvatar(
+                              activeName,
+                              activeProfile?.photoURL,
+                              isUserOnline(activeProfile?.lastActiveAt),
+                              "sm"
+                            )
                           )}
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-white truncate">
                               {activeName}
                             </p>
-                            <p className="text-[10px] text-zinc-400">
-                              {activeFriendship?.blockedBy
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {isCommunityActive
+                                ? "Conversación abierta con toda la comunidad"
+                                : activeFriendship?.blockedBy
                                 ? "Conversación bloqueada"
                                 : isUserOnline(activeProfile?.lastActiveAt)
                                 ? "En línea ahora"
@@ -793,7 +1083,7 @@ export default function ChatFriendsModal({
                           </div>
                         </div>
 
-                        {activeFriendship && (
+                        {!isCommunityActive && activeFriendship && activeFriendUid && (
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
@@ -805,7 +1095,7 @@ export default function ChatFriendsModal({
                               }
                               title={activeFriendship.blockedBy === user.uid ? "Desbloquear" : "Bloquear"}
                               aria-label="Bloquear o desbloquear"
-                              className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/12 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+                              className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/12 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
                             >
                               <ShieldBan className="w-4 h-4" />
                             </button>
@@ -817,7 +1107,7 @@ export default function ChatFriendsModal({
                               }}
                               title="Eliminar amigo"
                               aria-label="Eliminar amigo"
-                              className="w-9 h-9 rounded-xl bg-white/5 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 flex items-center justify-center cursor-pointer"
+                              className="w-10 h-10 rounded-xl bg-white/5 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 flex items-center justify-center cursor-pointer"
                             >
                               <UserMinus className="w-4 h-4" />
                             </button>
@@ -826,7 +1116,7 @@ export default function ChatFriendsModal({
                       </div>
 
                       {chatError && (
-                        <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-red-950/60 border border-red-500/35 text-xs text-red-200 flex items-center justify-between gap-2">
+                        <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-red-950/60 border border-red-500/35 text-xs text-red-200 flex items-center justify-between gap-2 shrink-0">
                           <span>{chatError}</span>
                           <button type="button" onClick={() => setChatError(null)} className="cursor-pointer">
                             <X className="w-3.5 h-3.5" />
@@ -835,35 +1125,93 @@ export default function ChatFriendsModal({
                       )}
 
                       {/* Messages List */}
-                      <div className="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-4 space-y-3">
-                        {messages.length === 0 ? (
+                      <div
+                        ref={messagesScrollRef}
+                        onScroll={handleScrollMessages}
+                        className="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-4 space-y-3"
+                      >
+                        {visibleMessages.length === 0 ? (
                           <div className="py-16 text-center text-xs text-zinc-500">
-                            Envía el primer mensaje o comparte una película o canción.
+                            {isCommunityActive
+                              ? "Sé el primero en saludar o recomendar un título en la Sala General."
+                              : "Envía el primer mensaje o comparte una película o canción."}
                           </div>
                         ) : (
-                          messages.map((msg) => {
+                          visibleMessages.map((msg) => {
                             const mine = msg.senderId === user.uid;
                             const reactionValues = Object.values(msg.reactions || {}).filter(Boolean);
+                            const reactionCounts: Record<string, number> = {};
+                            reactionValues.forEach((em) => {
+                              reactionCounts[em] = (reactionCounts[em] || 0) + 1;
+                            });
+                            const isHighlighted = highlightedId === msg.id;
+
                             return (
                               <motion.div
                                 key={msg.id}
+                                id={`sf-msg-${msg.id}`}
                                 initial={{ opacity: 0, y: 6 }}
                                 animate={{ opacity: 1, y: 0 }}
                                 transition={{ duration: 0.16 }}
-                                className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}
+                                className={cn(
+                                  "flex gap-2 items-end transition-colors rounded-2xl p-0.5",
+                                  mine ? "flex-row-reverse" : "flex-row",
+                                  isHighlighted && "bg-white/10"
+                                )}
                               >
-                                <div className="relative group max-w-[85%] sm:max-w-[72%]">
+                                {isCommunityActive && !mine && (
+                                  <div className="shrink-0 mb-5">
+                                    {renderAvatar(msg.senderName || "U", msg.senderPhotoURL, false, "sm")}
+                                  </div>
+                                )}
+
+                                <div
+                                  className={cn(
+                                    "flex flex-col gap-1 max-w-[82%] sm:max-w-[70%]",
+                                    mine ? "items-end" : "items-start"
+                                  )}
+                                >
+                                  {isCommunityActive && !mine && (
+                                    <span className="text-[11px] font-bold text-zinc-400 px-1">
+                                      {msg.senderName || "Usuario"}
+                                    </span>
+                                  )}
+
                                   <div
                                     onClick={() =>
-                                      setReactionTargetId((prev) => (prev === msg.id ? null : msg.id))
+                                      setActionTargetId((prev) => (prev === msg.id ? null : msg.id))
                                     }
                                     className={cn(
-                                      "rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed cursor-pointer border",
+                                      "rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed cursor-pointer border transition-colors",
                                       mine
-                                        ? "accent-bg accent-fg border-white rounded-br-sm"
-                                        : "bg-[#111114] text-white border-white/10 rounded-bl-sm"
+                                        ? "accent-bg accent-fg border-white/40 rounded-br-sm"
+                                        : "bg-[#111114] text-white border-white/10 rounded-bl-sm hover:border-white/25"
                                     )}
                                   >
+                                    {/* Quoted reply */}
+                                    {msg.replyTo && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          jumpToMessage(msg.replyTo!.id);
+                                        }}
+                                        className={cn(
+                                          "w-full mb-2 px-2.5 py-1.5 rounded-lg text-left border text-[11px] space-y-0.5 cursor-pointer",
+                                          mine
+                                            ? "bg-black/25 border-black/25 text-inherit"
+                                            : "bg-black/55 border-white/15 text-zinc-300"
+                                        )}
+                                      >
+                                        <p className="font-bold truncate">
+                                          {msg.replyTo.senderName}
+                                        </p>
+                                        <p className="opacity-80 line-clamp-2 break-words">
+                                          {msg.replyTo.text}
+                                        </p>
+                                      </button>
+                                    )}
+
                                     {msg.kind === "share_content" && msg.sharedContent && (
                                       <button
                                         type="button"
@@ -912,39 +1260,52 @@ export default function ChatFriendsModal({
                                     <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                                   </div>
 
-                                  {/* Quick reaction bar */}
+                                  {/* Quick action bar: reactions, reply, edit, delete */}
                                   <AnimatePresence>
-                                    {reactionTargetId === msg.id && activeChatId && (
+                                    {actionTargetId === msg.id && (
                                       <motion.div
-                                        initial={{ opacity: 0, scale: 0.9, y: 4 }}
+                                        initial={{ opacity: 0, scale: 0.92, y: 4 }}
                                         animate={{ opacity: 1, scale: 1, y: 0 }}
-                                        exit={{ opacity: 0, scale: 0.9 }}
-                                        className={cn(
-                                          "mt-1 inline-flex items-center gap-1 p-1 rounded-full bg-[#141418] border border-white/15 shadow-xl",
-                                          mine ? "float-right" : "float-left"
-                                        )}
+                                        exit={{ opacity: 0, scale: 0.92 }}
+                                        className="flex flex-wrap items-center gap-1 p-1 rounded-full bg-[#141418] border border-white/15 shadow-xl"
                                       >
                                         {QUICK_REACTIONS.map((emoji) => (
                                           <button
                                             key={emoji}
                                             type="button"
-                                            onClick={() => {
-                                              toggleMessageReaction(activeChatId, msg, emoji);
-                                              setReactionTargetId(null);
-                                            }}
+                                            onClick={() => handleReact(msg, emoji)}
                                             className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center text-sm cursor-pointer"
                                           >
                                             {emoji}
                                           </button>
                                         ))}
+                                        <span className="w-px h-4 bg-white/15 mx-0.5" />
+                                        <button
+                                          type="button"
+                                          onClick={() => startReply(msg)}
+                                          className="w-7 h-7 rounded-full hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                                          title="Responder citando"
+                                          aria-label="Responder citando"
+                                        >
+                                          <Reply className="w-3.5 h-3.5" />
+                                        </button>
                                         {mine && (
                                           <button
                                             type="button"
-                                            onClick={() => {
-                                              deleteChatMessage(activeChatId, msg.id);
-                                              setReactionTargetId(null);
-                                            }}
+                                            onClick={() => startEdit(msg)}
+                                            className="w-7 h-7 rounded-full hover:bg-white/15 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                                            title="Editar mensaje"
+                                            aria-label="Editar mensaje"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                        {mine && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteMsg(msg)}
                                             className="w-7 h-7 rounded-full hover:bg-red-950 text-zinc-400 hover:text-red-300 flex items-center justify-center cursor-pointer"
+                                            title="Borrar mensaje"
                                             aria-label="Borrar mensaje"
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
@@ -953,15 +1314,21 @@ export default function ChatFriendsModal({
                                       </motion.div>
                                     )}
                                   </AnimatePresence>
-                                </div>
 
-                                <div className="flex items-center gap-1.5 px-1 text-[10px] text-zinc-500">
-                                  {reactionValues.length > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-[#111114] border border-white/10 text-[11px]">
-                                      {Array.from(new Set(reactionValues)).join(" ")}
-                                    </span>
-                                  )}
-                                  <span>{formatShortTimestamp(msg.createdAt)}</span>
+                                  <div className="flex items-center flex-wrap gap-1.5 px-1 text-[10px] text-zinc-500">
+                                    {Object.entries(reactionCounts).map(([emoji, count]) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => handleReact(msg, emoji)}
+                                        className="px-1.5 py-0.5 rounded-full bg-[#111114] border border-white/12 text-[11px] text-zinc-200 hover:border-white/30 tabular-nums cursor-pointer"
+                                      >
+                                        {emoji} {count > 1 ? count : ""}
+                                      </button>
+                                    ))}
+                                    <span>{formatShortTimestamp(msg.createdAt)}</span>
+                                    {msg.editedAt && <span className="italic">Editado</span>}
+                                  </div>
                                 </div>
                               </motion.div>
                             );
@@ -969,6 +1336,48 @@ export default function ChatFriendsModal({
                         )}
                         <div ref={messagesEndRef} />
                       </div>
+
+                      {/* Jump to bottom button */}
+                      <AnimatePresence>
+                        {showScrollBottom && (
+                          <motion.button
+                            type="button"
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 8 }}
+                            onClick={scrollToBottom}
+                            className="absolute right-4 bottom-24 z-10 w-10 h-10 rounded-full accent-bg accent-fg shadow-xl flex items-center justify-center cursor-pointer"
+                            aria-label="Ir al último mensaje"
+                          >
+                            <ArrowDown className="w-4 h-4" />
+                          </motion.button>
+                        )}
+                      </AnimatePresence>
+
+                      {/* Emoji Picker Drawer */}
+                      <AnimatePresence>
+                        {showEmojiPicker && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 10 }}
+                            className="border-t border-white/10 bg-[#0d0d10] p-2.5 shrink-0"
+                          >
+                            <div className="grid grid-cols-10 gap-1 max-w-md">
+                              {COMPOSER_EMOJIS.map((em) => (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={() => handleInsertEmoji(em)}
+                                  className="h-9 rounded-lg hover:bg-white/12 flex items-center justify-center text-lg cursor-pointer transition-transform active:scale-90"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
 
                       {/* Share Content Picker Drawer */}
                       <AnimatePresence>
@@ -1027,14 +1436,72 @@ export default function ChatFriendsModal({
                         )}
                       </AnimatePresence>
 
+                      {/* Active Reply / Edit Banner */}
+                      <AnimatePresence>
+                        {(replyTarget || editingMsg) && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="border-t border-white/10 bg-[#121216] px-3.5 py-2 flex items-center justify-between gap-3 shrink-0 overflow-hidden"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {editingMsg ? (
+                                <Pencil className="w-3.5 h-3.5 accent-solid-text shrink-0" />
+                              ) : (
+                                <Reply className="w-3.5 h-3.5 accent-solid-text shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-bold text-white truncate">
+                                  {editingMsg
+                                    ? "Editando tu mensaje"
+                                    : `Respondiendo a ${replyTarget?.senderName}`}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {editingMsg ? editingMsg.text : replyTarget?.text}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={cancelEditOrReply}
+                              className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/16 text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer"
+                              aria-label="Cancelar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
                       {/* Composer */}
                       <form
                         onSubmit={handleSend}
-                        className="p-2.5 sm:p-3 border-t border-white/10 bg-[#0a0a0c] flex items-center gap-2 pb-[calc(0.65rem+env(safe-area-inset-bottom))] sm:pb-3 shrink-0"
+                        className="p-2.5 sm:p-3 border-t border-white/10 bg-[#0a0a0c] flex items-center gap-1.5 sm:gap-2 pb-[calc(0.65rem+env(safe-area-inset-bottom))] sm:pb-3 shrink-0"
                       >
                         <button
                           type="button"
-                          onClick={() => setShowSharePicker((prev) => !prev)}
+                          onClick={() => {
+                            setShowEmojiPicker((prev) => !prev);
+                            setShowSharePicker(false);
+                          }}
+                          title="Insertar emoji"
+                          aria-label="Insertar emoji"
+                          className={cn(
+                            "w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors",
+                            showEmojiPicker
+                              ? "accent-bg accent-fg border-white"
+                              : "bg-white/6 hover:bg-white/12 text-zinc-300 border-white/12"
+                          )}
+                        >
+                          <Smile className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSharePicker((prev) => !prev);
+                            setShowEmojiPicker(false);
+                          }}
                           title="Compartir título del catálogo"
                           aria-label="Compartir título"
                           className={cn(
@@ -1047,24 +1514,39 @@ export default function ChatFriendsModal({
                           <Share2 className="w-4 h-4" />
                         </button>
                         <input
+                          ref={composerInputRef}
                           type="text"
                           value={draft}
                           onChange={(e) => setDraft(e.target.value)}
                           placeholder={
-                            activeFriendship?.blockedBy
+                            !isCommunityActive && activeFriendship?.blockedBy
                               ? "Conversación bloqueada"
+                              : editingMsg
+                              ? "Actualiza tu mensaje..."
+                              : isCommunityActive
+                              ? "Escribe en la Sala General..."
                               : "Escribe un mensaje..."
                           }
-                          disabled={Boolean(activeFriendship?.blockedBy)}
-                          className="flex-1 h-11 px-4 rounded-xl bg-black border border-white/15 focus:border-white/50 text-sm text-white placeholder:text-zinc-500 outline-none disabled:opacity-40"
+                          disabled={!isCommunityActive && Boolean(activeFriendship?.blockedBy)}
+                          className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-black border border-white/15 focus:border-white/50 text-sm text-white placeholder:text-zinc-500 outline-none disabled:opacity-40"
                         />
                         <button
                           type="submit"
-                          disabled={sending || !draft.trim() || Boolean(activeFriendship?.blockedBy)}
+                          disabled={
+                            sending ||
+                            !draft.trim() ||
+                            (!isCommunityActive && Boolean(activeFriendship?.blockedBy))
+                          }
                           className="w-11 h-11 rounded-xl accent-btn disabled:opacity-35 flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
-                          aria-label="Enviar mensaje"
+                          aria-label={editingMsg ? "Guardar edición" : "Enviar mensaje"}
                         >
-                          {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                          {sending ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : editingMsg ? (
+                            <Check className="w-4 h-4" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
                         </button>
                       </form>
                     </>

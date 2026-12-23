@@ -115,10 +115,87 @@
         "kind": { "type": "string", "enum": ["text", "share_content"] },
         "text": { "type": "string", "maxLength": 1000 },
         "sharedContent": { "type": "object" },
+        "replyTo": { "type": "object" },
         "reactions": { "type": "object" },
+        "editedAt": { "type": "string" },
         "createdAt": { "type": "string" }
       },
       "required": ["senderId", "kind", "text", "createdAt"]
+    },
+    "CommunityMessage": {
+      "title": "CommunityMessage",
+      "description": "Mensaje en la sala general de chat de la comunidad StreamFlow",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "senderPhotoURL": { "type": "string", "maxLength": 250000 },
+        "kind": { "type": "string", "enum": ["text", "share_content"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "sharedContent": { "type": "object" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "editedAt": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["senderId", "senderName", "kind", "text", "createdAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Publicación creada por usuarios en el feed comunitario",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "authorPhotoURL": { "type": "string", "maxLength": 250000 },
+        "category": { "type": "string", "enum": ["Recomendación", "Reseña", "Debate", "Noticias", "Música", "General"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 750000 },
+        "sharedContent": { "type": "object" },
+        "likeUids": { "type": "array" },
+        "commentsCount": { "type": "number" },
+        "pinned": { "type": "boolean" },
+        "editedAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["authorUid", "authorName", "category", "text", "likeUids", "commentsCount", "createdAt"]
+    },
+    "CommunityComment": {
+      "title": "CommunityComment",
+      "description": "Comentario o respuesta anidada dentro de una publicación comunitaria",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "authorPhotoURL": { "type": "string", "maxLength": 250000 },
+        "text": { "type": "string", "maxLength": 800 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "replyToName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["authorUid", "authorName", "text", "createdAt"]
+    },
+    "FeedbackReport": {
+      "title": "FeedbackReport",
+      "description": "Reporte de error o sugerencia enviado desde soporte.html",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["bug", "suggestion"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "device": { "type": "string", "enum": ["web", "mobile", "tv", "apk"] },
+        "status": { "type": "string", "enum": ["pending", "reviewing", "resolved"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 60 },
+        "createdByEmail": { "type": "string", "maxLength": 150 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["kind", "title", "description", "device", "status", "createdAt"]
     },
     "AppAnnouncement": {
       "title": "AppAnnouncement",
@@ -197,6 +274,25 @@
         "createdAt": { "type": "string" }
       },
       "required": ["bannedBy", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Configuración global pública de eventos y celebraciones de temporada administrada por admins",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "enum": ["none", "christmas", "new_year", "halloween", "valentine", "day_of_dead", "st_patrick", "carnival", "spring", "summer", "autumn", "cinema_night"]
+        },
+        "bannerText": { "type": "string", "maxLength": 160 },
+        "particlesEnabled": { "type": "boolean" },
+        "showGarland": { "type": "boolean" },
+        "autoScheduleEnabled": { "type": "boolean" },
+        "schedules": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["eventId", "particlesEnabled", "showGarland", "updatedAt"]
     }
   },
   "firestore": {
@@ -212,6 +308,11 @@
     "/friendships/{pairId}": { "schema": "Friendship", "description": "Amistades activas" },
     "/chats/{chatId}": { "schema": "ChatThread", "description": "Hilos de chat 1 a 1" },
     "/chats/{chatId}/messages/{messageId}": { "schema": "ChatMessage", "description": "Mensajes de chat" },
-    "/announcements/{announcementId}": { "schema": "AppAnnouncement", "description": "Avisos y estrenos globales para Web y APK" }
+    "/community_messages/{messageId}": { "schema": "CommunityMessage", "description": "Sala general de chat" },
+    "/community_posts/{postId}": { "schema": "CommunityPost", "description": "Publicaciones de la comunidad" },
+    "/community_posts/{postId}/comments/{commentId}": { "schema": "CommunityComment", "description": "Comentarios y respuestas" },
+    "/feedback_reports/{reportId}": { "schema": "FeedbackReport", "description": "Reportes de errores y sugerencias" },
+    "/announcements/{announcementId}": { "schema": "AppAnnouncement", "description": "Avisos y estrenos globales para Web y APK" },
+    "/app_settings/{settingId}": { "schema": "AppSettings", "description": "Eventos y celebraciones globales de temporada" }
   }
 }

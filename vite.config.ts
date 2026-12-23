@@ -60,6 +60,9 @@ export default defineConfig(() => {
             /^\/assets\//,
             /^\/manifest\.webmanifest$/,
             /^\/sw\.js$/,
+            /^\/publicaciones(\.html)?$/,
+            /^\/soporte(\.html)?$/,
+            /^\/legal(\.html)?$/,
           ],
           runtimeCaching: [
             {
@@ -114,6 +117,14 @@ export default defineConfig(() => {
     },
     build: {
       chunkSizeWarningLimit: 2000,
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          publicaciones: path.resolve(__dirname, 'publicaciones.html'),
+          soporte: path.resolve(__dirname, 'soporte.html'),
+          legal: path.resolve(__dirname, 'legal.html'),
+        },
+      },
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',

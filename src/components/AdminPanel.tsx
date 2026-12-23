@@ -35,6 +35,9 @@ import {
   Link2,
   Users,
   ExternalLink,
+  Gift,
+  MessageSquareText,
+  Bug,
 } from "lucide-react";
 import {
   auth,
@@ -87,6 +90,9 @@ import {
   TrashBackupTab,
   UsersRolesTab,
 } from "./AdminExtraTabs";
+import AdminSeasonalTab from "./AdminSeasonalTab";
+import AdminCommunityTab from "./AdminCommunityTab";
+import AdminReportsTab from "./AdminReportsTab";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 
@@ -114,6 +120,9 @@ export default function AdminPanel() {
     | "users"
     | "links"
     | "announcements"
+    | "seasonal"
+    | "community"
+    | "reports"
   >("dashboard");
   const [content, setContent] = useState<ContentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -1083,6 +1092,21 @@ export default function AdminPanel() {
                 icon: Megaphone,
                 count: announcements.length || undefined,
               },
+              {
+                id: "seasonal",
+                label: "Celebraciones",
+                icon: Gift,
+              },
+              {
+                id: "community",
+                label: "Comunidad",
+                icon: MessageSquareText,
+              },
+              {
+                id: "reports",
+                label: "Reportes",
+                icon: Bug,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1154,6 +1178,12 @@ export default function AdminPanel() {
           showToast={showToast}
           onEditItem={(item) => handleEdit(item)}
         />
+      ) : activeAdminTab === "seasonal" ? (
+        <AdminSeasonalTab showToast={showToast} />
+      ) : activeAdminTab === "community" ? (
+        <AdminCommunityTab showToast={showToast} />
+      ) : activeAdminTab === "reports" ? (
+        <AdminReportsTab showToast={showToast} />
       ) : activeAdminTab === "announcements" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form

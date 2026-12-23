@@ -61,6 +61,258 @@
   --aura-glow: rgba(255, 255, 255, 0.3);
 }
 
+/* Global Admin-Activated Seasonal Celebrations (override user accent dynamically) */
+html[data-season="christmas"] {
+  --aura-bg: #030705;
+  --aura-surface: #09110d;
+  --aura-elevated: #0f1c16;
+  --aura-accent: #dc2626;
+  --aura-accent-hover: #b91c1c;
+  --aura-accent-fg: #ffffff;
+  --aura-accent-soft: rgba(220, 38, 38, 0.2);
+  --aura-accent-border: rgba(251, 191, 36, 0.52);
+  --aura-accent-text: #fde68a;
+  --aura-accent-rgb: 220, 38, 38;
+  --aura-season-secondary: #10b981;
+  --aura-glow: rgba(251, 191, 36, 0.35);
+}
+
+html[data-season="christmas"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(220, 38, 38, 0.2), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 10% 85%, rgba(16, 185, 129, 0.16), transparent 65%),
+    radial-gradient(ellipse 50% 40% at 92% 75%, rgba(251, 191, 36, 0.11), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="new_year"] {
+  --aura-bg: #040407;
+  --aura-surface: #0b0b12;
+  --aura-elevated: #14141f;
+  --aura-accent: #f59e0b;
+  --aura-accent-hover: #d97706;
+  --aura-accent-fg: #09090b;
+  --aura-accent-soft: rgba(245, 158, 11, 0.18);
+  --aura-accent-border: rgba(253, 230, 138, 0.52);
+  --aura-accent-text: #fde68a;
+  --aura-accent-rgb: 245, 158, 11;
+  --aura-season-secondary: #fde68a;
+  --aura-glow: rgba(245, 158, 11, 0.38);
+}
+
+html[data-season="new_year"] body {
+  background-image:
+    radial-gradient(ellipse 70% 38% at 50% 0%, rgba(245, 158, 11, 0.18), transparent 65%),
+    radial-gradient(ellipse 50% 40% at 88% 85%, rgba(253, 230, 138, 0.1), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="halloween"] {
+  --aura-bg: #06030a;
+  --aura-surface: #0e0814;
+  --aura-elevated: #170e22;
+  --aura-accent: #f97316;
+  --aura-accent-hover: #ea580c;
+  --aura-accent-fg: #0a0a0c;
+  --aura-accent-soft: rgba(249, 115, 22, 0.18);
+  --aura-accent-border: rgba(249, 115, 22, 0.52);
+  --aura-accent-text: #fdba74;
+  --aura-accent-rgb: 249, 115, 22;
+  --aura-season-secondary: #9333ea;
+  --aura-glow: rgba(249, 115, 22, 0.36);
+}
+
+html[data-season="halloween"] body {
+  background-image:
+    radial-gradient(ellipse 70% 40% at 50% 0%, rgba(147, 51, 234, 0.2), transparent 68%),
+    radial-gradient(ellipse 55% 45% at 15% 88%, rgba(249, 115, 22, 0.15), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="valentine"] {
+  --aura-bg: #070205;
+  --aura-surface: #12060d;
+  --aura-elevated: #1b0a14;
+  --aura-accent: #ec4899;
+  --aura-accent-hover: #db2777;
+  --aura-accent-fg: #ffffff;
+  --aura-accent-soft: rgba(236, 72, 153, 0.18);
+  --aura-accent-border: rgba(244, 114, 182, 0.5);
+  --aura-accent-text: #fbcfe8;
+  --aura-accent-rgb: 236, 72, 153;
+  --aura-season-secondary: #fb7185;
+  --aura-glow: rgba(236, 72, 153, 0.36);
+}
+
+html[data-season="valentine"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(236, 72, 153, 0.18), transparent 65%),
+    radial-gradient(ellipse 55% 40% at 85% 82%, rgba(244, 63, 94, 0.14), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="day_of_dead"] {
+  --aura-bg: #070309;
+  --aura-surface: #120916;
+  --aura-elevated: #1b0e22;
+  --aura-accent: #f59e0b;
+  --aura-accent-hover: #d97706;
+  --aura-accent-fg: #0a0a0c;
+  --aura-accent-soft: rgba(245, 158, 11, 0.18);
+  --aura-accent-border: rgba(236, 72, 153, 0.5);
+  --aura-accent-text: #fcd34d;
+  --aura-accent-rgb: 245, 158, 11;
+  --aura-season-secondary: #ec4899;
+  --aura-glow: rgba(245, 158, 11, 0.35);
+}
+
+html[data-season="day_of_dead"] body {
+  background-image:
+    radial-gradient(ellipse 70% 38% at 50% 0%, rgba(236, 72, 153, 0.16), transparent 65%),
+    radial-gradient(ellipse 50% 42% at 15% 85%, rgba(245, 158, 11, 0.14), transparent 65%),
+    radial-gradient(ellipse 45% 38% at 90% 80%, rgba(20, 184, 166, 0.12), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="spring"] {
+  --aura-bg: #030806;
+  --aura-surface: #08120e;
+  --aura-elevated: #0f1d17;
+  --aura-accent: #34d399;
+  --aura-accent-hover: #10b981;
+  --aura-accent-fg: #04110b;
+  --aura-accent-soft: rgba(52, 211, 153, 0.16);
+  --aura-accent-border: rgba(249, 168, 212, 0.5);
+  --aura-accent-text: #a7f3d0;
+  --aura-accent-rgb: 52, 211, 153;
+  --aura-season-secondary: #f9a8d4;
+  --aura-glow: rgba(52, 211, 153, 0.32);
+}
+
+html[data-season="spring"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(249, 168, 212, 0.15), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 85% 85%, rgba(52, 211, 153, 0.14), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="summer"] {
+  --aura-bg: #020709;
+  --aura-surface: #071115;
+  --aura-elevated: #0c1c22;
+  --aura-accent: #06b6d4;
+  --aura-accent-hover: #0891b2;
+  --aura-accent-fg: #041114;
+  --aura-accent-soft: rgba(6, 182, 212, 0.18);
+  --aura-accent-border: rgba(251, 191, 36, 0.45);
+  --aura-accent-text: #67e8f9;
+  --aura-accent-rgb: 6, 182, 212;
+  --aura-season-secondary: #fbbf24;
+  --aura-glow: rgba(6, 182, 212, 0.36);
+}
+
+html[data-season="summer"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(6, 182, 212, 0.18), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 15% 88%, rgba(251, 191, 36, 0.12), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="st_patrick"] {
+  --aura-bg: #020805;
+  --aura-surface: #07140d;
+  --aura-elevated: #0d2116;
+  --aura-accent: #10b981;
+  --aura-accent-hover: #059669;
+  --aura-accent-fg: #03120b;
+  --aura-accent-soft: rgba(16, 185, 129, 0.18);
+  --aura-accent-border: rgba(251, 191, 36, 0.48);
+  --aura-accent-text: #6ee7b7;
+  --aura-accent-rgb: 16, 185, 129;
+  --aura-season-secondary: #fbbf24;
+  --aura-glow: rgba(16, 185, 129, 0.36);
+}
+
+html[data-season="st_patrick"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(16, 185, 129, 0.2), transparent 65%),
+    radial-gradient(ellipse 50% 42% at 88% 85%, rgba(251, 191, 36, 0.11), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="carnival"] {
+  --aura-bg: #060208;
+  --aura-surface: #110617;
+  --aura-elevated: #1c0b26;
+  --aura-accent: #e879f9;
+  --aura-accent-hover: #d946ef;
+  --aura-accent-fg: #0c0410;
+  --aura-accent-soft: rgba(232, 121, 249, 0.18);
+  --aura-accent-border: rgba(34, 211, 238, 0.5);
+  --aura-accent-text: #f5d0fe;
+  --aura-accent-rgb: 232, 121, 249;
+  --aura-season-secondary: #22d3ee;
+  --aura-glow: rgba(232, 121, 249, 0.36);
+}
+
+html[data-season="carnival"] body {
+  background-image:
+    radial-gradient(ellipse 70% 38% at 50% 0%, rgba(232, 121, 249, 0.2), transparent 65%),
+    radial-gradient(ellipse 50% 42% at 15% 85%, rgba(34, 211, 238, 0.14), transparent 65%),
+    radial-gradient(ellipse 45% 38% at 88% 80%, rgba(250, 204, 21, 0.11), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="autumn"] {
+  --aura-bg: #080402;
+  --aura-surface: #140b06;
+  --aura-elevated: #20120a;
+  --aura-accent: #d97706;
+  --aura-accent-hover: #b45309;
+  --aura-accent-fg: #ffffff;
+  --aura-accent-soft: rgba(217, 119, 6, 0.2);
+  --aura-accent-border: rgba(251, 191, 36, 0.48);
+  --aura-accent-text: #fcd34d;
+  --aura-accent-rgb: 217, 119, 6;
+  --aura-season-secondary: #ea580c;
+  --aura-glow: rgba(217, 119, 6, 0.34);
+}
+
+html[data-season="autumn"] body {
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(217, 119, 6, 0.19), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 85% 85%, rgba(180, 83, 9, 0.14), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-season="cinema_night"] {
+  --aura-bg: #050403;
+  --aura-surface: #0e0c09;
+  --aura-elevated: #17140e;
+  --aura-accent: #eab308;
+  --aura-accent-hover: #ca8a04;
+  --aura-accent-fg: #090806;
+  --aura-accent-soft: rgba(234, 179, 8, 0.18);
+  --aura-accent-border: rgba(254, 240, 138, 0.52);
+  --aura-accent-text: #fef08a;
+  --aura-accent-rgb: 234, 179, 8;
+  --aura-season-secondary: #f43f5e;
+  --aura-glow: rgba(234, 179, 8, 0.38);
+}
+
+html[data-season="cinema_night"] body {
+  background-image:
+    radial-gradient(ellipse 75% 38% at 50% 0%, rgba(234, 179, 8, 0.2), transparent 65%),
+    radial-gradient(ellipse 55% 42% at 15% 88%, rgba(244, 63, 94, 0.12), transparent 65%);
+  background-attachment: fixed;
+}
+
+.season-banner {
+  background-color: rgba(var(--aura-accent-rgb), 0.14);
+  border-color: var(--aura-accent-border);
+  box-shadow: 0 8px 28px rgba(var(--aura-accent-rgb), 0.16);
+}
+
 /* Dynamic Theme Utility Helpers (zero !important hacks) */
 .accent-btn {
   background-color: var(--aura-accent);
@@ -188,6 +440,12 @@ h1, h2, h3, h4, .font-display {
   outline-offset: 3px;
   border-radius: 10px;
   box-shadow: 0 0 0 5px rgba(var(--aura-accent-rgb), 0.25);
+}
+
+/* When animated TV focus reticle is active, hide static outline so only the smooth spring reticle displays */
+html[data-tv-mode="active"] :focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 /* Range Input Reset */
@@ -344,17 +602,133 @@ input[type="range"]::-webkit-slider-thumb:hover {
 /* Click ripple ring for upgraded custom cursor */
 @keyframes cursorRipple {
   0% {
-    transform: translate(-50%, -50%) scale(0.35);
-    opacity: 0.78;
+    transform: translate(-50%, -50%) scale(0.3);
+    opacity: 0.9;
   }
   100% {
-    transform: translate(-50%, -50%) scale(2.4);
+    transform: translate(-50%, -50%) scale(2.85);
     opacity: 0;
   }
 }
 
+@keyframes cursorRippleInner {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes cursorSpinSlow {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
 .cursor-ripple {
-  animation: cursorRipple 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: cursorRipple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cursor-ripple-inner {
+  animation: cursorRippleInner 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cursor-ring-orbit {
+  animation: cursorSpinSlow 9s linear infinite;
+}
+
+@keyframes seasonBulbTwinkle {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}
+
+.season-light-bulb {
+  animation: seasonBulbTwinkle 1.9s ease-in-out infinite;
+}
+
+@keyframes seasonShimmerLine {
+  0% {
+    opacity: 0.65;
+    filter: brightness(0.95);
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.3);
+  }
+  100% {
+    opacity: 0.65;
+    filter: brightness(0.95);
+  }
+}
+
+.season-shimmer-line {
+  animation: seasonShimmerLine 2.6s ease-in-out infinite;
+}
+
+@keyframes tvReticlePulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
+.tv-reticle-glow {
+  animation: tvReticlePulse 1.8s ease-in-out infinite;
+}
+
+/* Smooth GPU-composited reveal & card sheen animations across all pages */
+@keyframes auraRevealUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aura-reveal-up {
+  animation: auraRevealUp 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes auraSoftFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.aura-soft-float {
+  animation: auraSoftFloat 4.2s ease-in-out infinite;
+}
+
+.aura-hover-lift {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura-hover-lift:hover {
+  transform: translateY(-2px);
+  border-color: rgba(var(--aura-accent-rgb), 0.42);
+  box-shadow: 0 12px 32px rgba(var(--aura-accent-rgb), 0.14);
 }
 
 /* Safe mobile bottom nav spacing helper */

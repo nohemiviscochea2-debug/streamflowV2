@@ -1566,6 +1566,13 @@ async function startServer() {
 
   if (!isProd) {
     app.use((req, res, next) => {
+      if (req.url === "/publicaciones" || req.url === "/publicaciones/") {
+        req.url = "/publicaciones.html";
+      } else if (req.url === "/soporte" || req.url === "/soporte/") {
+        req.url = "/soporte.html";
+      } else if (req.url === "/legal" || req.url === "/legal/") {
+        req.url = "/legal.html";
+      }
       if (req.url === "/" || req.url.endsWith(".html")) {
         res.setHeader("Cache-Control", "no-cache");
       }
@@ -1587,6 +1594,15 @@ async function startServer() {
       })
     );
     app.use(express.static(distDir));
+    app.get(["/publicaciones", "/publicaciones/"], (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, "publicaciones.html"));
+    });
+    app.get(["/soporte", "/soporte/"], (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, "soporte.html"));
+    });
+    app.get(["/legal", "/legal/"], (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, "legal.html"));
+    });
     app.get("*", (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, "index.html"));
     });
