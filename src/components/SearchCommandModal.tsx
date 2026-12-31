@@ -104,9 +104,11 @@ export default function SearchCommandModal({
   const matches = useMemo(() => {
     if (activeTab === "ai") return [];
 
-    const tokens = normalizeSearchText(query)
-      .split(" ")
+    const fullNorm = normalizeSearchText(query);
+    const tokens = fullNorm
+      .split(/[\s\-_.:,/]+/)
       .filter(Boolean);
+    const compactQuery = fullNorm.replace(/[\s\-_.:,/]+/g, "");
 
     const pool = content.filter((item) => {
       if (activeTab === "movie") {
@@ -125,10 +127,13 @@ export default function SearchCommandModal({
     });
 
     if (tokens.length === 0) {
-      return pool.slice(0, 10);
+      return pool.slice(0, 12);
     }
 
-    const scored: Array<{ item: ContentItem; score: number }> = [];
+    const compact = (s: string) => s.replace(/[\s\-_.:,/]+/g, "");
+    const strictHits: Array<{ item: ContentItem; score: number }> = [];
+    const partialHits: Array<{ item: ContentItem; score: number; hitCount: number }> = [];
+
     for (const item of pool) {
       const titleNorm = normalizeSearchText(item.title);
       const artistNorm = normalizeSearchText(item.artist || "");
@@ -136,39 +141,64 @@ export default function SearchCommandModal({
       const catNorm = normalizeSearchText(item.category);
       const descNorm = normalizeSearchText(item.description);
       const tagsNorm = (item.tags || []).map((t) => normalizeSearchText(t)).join(" ");
-      const kwNorm = (item.searchKeywords || []).join(" ");
+      const kwNorm = (item.searchKeywords || []).map((k) => normalizeSearchText(k)).join(" ");
       const yearStr = item.year ? String(item.year) : "";
 
       const haystack = `${titleNorm} ${artistNorm} ${albumNorm} ${catNorm} ${tagsNorm} ${kwNorm} ${yearStr} ${descNorm}`;
+      const haystackCompact = compact(`${titleNorm} ${artistNorm} ${albumNorm} ${tagsNorm} ${kwNorm}`);
+      const titleCompact = compact(titleNorm);
 
-      let allMatch = true;
       let score = 0;
+      let hitCount = 0;
+
+      // Exact phrase / compact title match boost (e.g. "spiderman" -> "Spider-Man")
+      if (titleNorm === fullNorm || (compactQuery.length >= 3 && titleCompact === compactQuery)) {
+        score += 40;
+      } else if (titleNorm.startsWith(fullNorm) || (compactQuery.length >= 3 && titleCompact.startsWith(compactQuery))) {
+        score += 24;
+      } else if (titleNorm.includes(fullNorm) || (compactQuery.length >= 3 && titleCompact.includes(compactQuery))) {
+        score += 14;
+      } else if (compactQuery.length >= 4 && haystackCompact.includes(compactQuery)) {
+        score += 10;
+      }
 
       for (const token of tokens) {
-        if (titleNorm.startsWith(token)) {
-          score += 8;
-        } else if (titleNorm.includes(token)) {
-          score += 5;
+        const tokenCompact = compact(token);
+        if (titleNorm.startsWith(token) || titleCompact.startsWith(tokenCompact)) {
+          score += 9;
+          hitCount++;
+        } else if (titleNorm.includes(token) || titleCompact.includes(tokenCompact)) {
+          score += 6;
+          hitCount++;
         } else if (artistNorm.includes(token) || albumNorm.includes(token)) {
-          score += 4;
+          score += 5;
+          hitCount++;
         } else if (catNorm.includes(token) || tagsNorm.includes(token) || yearStr === token) {
           score += 3;
-        } else if (haystack.includes(token)) {
-          score += 1;
-        } else {
-          allMatch = false;
-          break;
+          hitCount++;
+        } else if (kwNorm.includes(token) || haystack.includes(token) || (tokenCompact.length >= 3 && haystackCompact.includes(tokenCompact))) {
+          score += 2;
+          hitCount++;
         }
       }
 
-      if (allMatch) {
-        if (item.isFeatured) score += 1;
-        scored.push({ item, score });
+      if (item.isFeatured) score += 1;
+
+      if (hitCount === tokens.length || score >= 14) {
+        strictHits.push({ item, score });
+      } else if (hitCount > 0 && tokens.length >= 2) {
+        partialHits.push({ item, score, hitCount });
       }
     }
 
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 18).map((s) => s.item);
+    if (strictHits.length > 0) {
+      strictHits.sort((a, b) => b.score - a.score);
+      return strictHits.slice(0, 20).map((s) => s.item);
+    }
+
+    // Fallback to partial matches when multi-word query has typos or extra words
+    partialHits.sort((a, b) => b.hitCount - a.hitCount || b.score - a.score);
+    return partialHits.slice(0, 14).map((s) => s.item);
   }, [content, query, activeTab]);
 
   useEffect(() => {

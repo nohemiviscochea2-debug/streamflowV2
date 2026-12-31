@@ -408,7 +408,7 @@ export function getFirestoreErrorMessage(error: unknown): string {
 export function getAuthErrorMessage(error: unknown): string {
   const msg = error instanceof Error ? error.message : String(error);
   if (msg.includes("auth/unauthorized-domain")) {
-    return "El dominio actual no está autorizado en Firebase Auth. Intenta acceder nuevamente.";
+    return "Este dominio no está autorizado en Firebase Auth. En Windows o Android usa el acceso por navegador seguro (código SFB) o correo y contraseña.";
   }
   if (msg.includes("auth/popup-closed-by-user")) {
     return "La ventana de Google fue cerrada antes de completar la verificación.";
@@ -417,7 +417,7 @@ export function getAuthErrorMessage(error: unknown): string {
     return "El navegador bloqueó la ventana emergente. Habilita los pop-ups e inténtalo de nuevo.";
   }
   if (msg.includes("auth/network-request-failed")) {
-    return "Error de red al conectar con el servicio de autenticación.";
+    return "Error de red al conectar con el servicio de autenticación. Revisa tu conexión.";
   }
   if (msg.includes("auth/requires-recent-login")) {
     return "Por seguridad debes volver a verificar tu sesión antes de completar esta acción.";
@@ -425,11 +425,30 @@ export function getAuthErrorMessage(error: unknown): string {
   if (msg.includes("auth/weak-password")) {
     return "La contraseña debe tener al menos 6 caracteres.";
   }
+  if (msg.includes("auth/email-already-in-use")) {
+    return "Este correo ya está registrado. Cambia a \"Entrar con Correo\" o inicia sesión con Google.";
+  }
+  if (msg.includes("auth/invalid-email")) {
+    return "El formato del correo electrónico no es válido.";
+  }
+  if (msg.includes("auth/user-not-found")) {
+    return "No encontramos una cuenta con ese correo. Crea una cuenta nueva o usa Google.";
+  }
+  if (msg.includes("auth/provider-already-linked")) {
+    return "Esta cuenta de Google ya está vinculada a tu usuario.";
+  }
+  if (msg.includes("auth/credential-already-in-use")) {
+    return "Esta cuenta de Google ya pertenece a otro usuario de StreamFlow. Cierra sesión y entra directamente con esa cuenta.";
+  }
   if (msg.includes("auth/wrong-password") || msg.includes("auth/invalid-credential")) {
-    return "La contraseña actual ingresada es incorrecta.";
+    return "El correo o la contraseña ingresados son incorrectos.";
+  }
+  if (msg.includes("auth/too-many-requests")) {
+    return "Demasiados intentos seguidos. Espera un momento e inténtalo de nuevo.";
   }
   if (msg.includes("auth/operation-not-allowed")) {
-    return "El acceso con correo y contraseña aún no está habilitado en la consola de Firebase para este proyecto.";
+    return "El acceso con correo y contraseña no está habilitado aún en la consola de Firebase para este proyecto.";
   }
   return error instanceof Error ? error.message : "No se pudo completar la operación de cuenta.";
 }
+

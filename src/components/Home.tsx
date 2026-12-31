@@ -222,6 +222,7 @@ export default function Home({
   // Separate Video vs Dedicated Music player states
   const [selectedVideoItem, setSelectedVideoItem] = useState<ContentItem | null>(null);
   const [activeEpisode, setActiveEpisode] = useState<Episode | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [videoInitialStartTime, setVideoInitialStartTime] = useState<number>(0);
 
   const [selectedMusicTrack, setSelectedMusicTrack] = useState<ContentItem | null>(null);
@@ -238,9 +239,22 @@ export default function Home({
   const [playlistMenuTrackId, setPlaylistMenuTrackId] = useState<string | null>(null);
   const [musicGroupBy, setMusicGroupBy] = useState<"all" | "artist">("all");
 
-  // Country filter
-  const [selectedCountryFilter, setSelectedCountryFilter] = useState<string>("ALL");
-  const [showCountryPicker, setShowCountryPicker] = useState(false);
+  // Country filter (persisted across reloads)
+  const [selectedCountryFilter, setSelectedCountryFilter] = useState<string>(() => {
+    try {
+      return localStorage.getItem("streamflow_country_filter") || "ALL";
+    } catch {
+      return "ALL";
+    }
+  });
+  const handleCountryFilterChange = useCallback((code: string) => {
+    setSelectedCountryFilter(code);
+    try {
+      localStorage.setItem("streamflow_country_filter", code);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -827,9 +841,18 @@ export default function Home({
     }
   }, [initialContentId, content, handleOpenItem]);
 
+  useEffect(() => {
+    if (activeEpisode) {
+      setSelectedSeason(activeEpisode.season && activeEpisode.season > 0 ? activeEpisode.season : 1);
+    } else {
+      setSelectedSeason(1);
+    }
+  }, [activeEpisode, selectedVideoItem?.id]);
+
   const handleSwitchEpisode = useCallback(
     (ep: Episode) => {
       setActiveEpisode(ep);
+      setSelectedSeason(ep.season && ep.season > 0 ? ep.season : 1);
       if (selectedVideoItem) {
         const saved = progressMap[selectedVideoItem.id];
         setVideoInitialStartTime(
@@ -1032,38 +1055,28 @@ export default function Home({
             </div>
           </div>
 
-          {/* Desktop Command Search Trigger */}
-          <div className="hidden md:block flex-1 max-w-sm lg:max-w-md min-w-0">
+          {/* Wide, Clean Command Search Bar */}
+          <div className="flex-1 max-w-md lg:max-w-xl min-w-0 mx-1 sm:mx-2">
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="w-full flex items-center justify-between gap-2 bg-[#0d0d10]/90 hover:bg-[#141418] border border-white/12 hover:border-white/35 rounded-full py-2 px-3.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-              aria-label="Abrir buscador inteligente"
+              className="w-full h-10 flex items-center justify-between gap-2.5 bg-[#101014] hover:bg-[#17171d] border border-white/15 hover:border-white/40 rounded-full px-3.5 sm:px-4 text-xs sm:text-[13px] text-zinc-300 hover:text-white transition-all cursor-pointer shadow-inner shadow-black/40"
+              aria-label="Abrir buscador"
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <Search className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Search className="w-4 h-4 shrink-0 text-zinc-300" />
                 <span className="truncate">
-                  {searchQuery ? searchQuery : "Buscar títulos o preguntar a la IA..."}
+                  {searchQuery ? searchQuery : "Buscar títulos, artistas o año..."}
                 </span>
               </span>
-              <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded bg-black border border-white/15 text-[10px] font-mono text-zinc-400 shrink-0">
+              <kbd className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-mono text-zinc-400 shrink-0">
                 Ctrl K
               </kbd>
             </button>
           </div>
 
-          {/* Right Controls */}
+          {/* Right Controls (clean & uncluttered) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Mobile quick search button */}
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              className="md:hidden w-9 h-9 rounded-xl bg-[#0d0d10] border border-white/12 text-zinc-200 flex items-center justify-center cursor-pointer"
-              aria-label="Buscar"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-
             {/* Desktop Chat & Friends button */}
             <button
               type="button"
@@ -1080,118 +1093,6 @@ export default function Home({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShortcutsOpen(true)}
-              className="hidden xl:flex items-center justify-center w-9 h-9 rounded-xl bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-              title="Atajos de teclado (?)"
-              aria-label="Atajos de teclado"
-            >
-              <Keyboard className="w-4 h-4" />
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowCountryPicker(!showCountryPicker)}
-                className="flex items-center gap-1.5 bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-200 hover:text-white h-9 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                title="Filtrar por país"
-                aria-label="Filtrar por país"
-              >
-                {selectedCountryFilter === "ALL" ? (
-                  <Globe className="w-4 h-4 text-zinc-300" />
-                ) : (
-                  <span className="text-[11px] font-mono font-bold text-white uppercase">
-                    {selectedCountryFilter}
-                  </span>
-                )}
-                <ChevronDown className="w-3 h-3 text-zinc-400 hidden sm:inline" />
-              </button>
-
-              {showCountryPicker && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setShowCountryPicker(false)}
-                  />
-                  <div className="absolute right-0 mt-2 z-50 w-56 bg-[#0a0a0c] border border-white/14 rounded-2xl shadow-2xl p-1.5 space-y-0.5 max-h-64 overflow-y-auto custom-scrollbar">
-                    <p className="text-[10px] uppercase font-bold text-zinc-500 px-3 py-1.5">
-                      País de Disponibilidad
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCountryFilter("ALL");
-                        setShowCountryPicker(false);
-                      }}
-                      className={cn(
-                        "w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-left cursor-pointer",
-                        selectedCountryFilter === "ALL"
-                          ? "accent-bg accent-fg"
-                          : "text-zinc-300 hover:bg-white/8 hover:text-white"
-                      )}
-                    >
-                      <span className="flex items-center gap-2">
-                        <Globe className="w-3.5 h-3.5 shrink-0" />
-                        <span>Todos los países</span>
-                      </span>
-                      {selectedCountryFilter === "ALL" && <Check className="w-3.5 h-3.5" />}
-                    </button>
-
-                    {SUPPORTED_COUNTRIES.map((cty) => (
-                      <button
-                        key={cty.code}
-                        type="button"
-                        onClick={() => {
-                          setSelectedCountryFilter(cty.code);
-                          setShowCountryPicker(false);
-                        }}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-left cursor-pointer",
-                          selectedCountryFilter === cty.code
-                            ? "accent-bg accent-fg"
-                            : "text-zinc-300 hover:bg-white/8 hover:text-white"
-                        )}
-                      >
-                        <span className="flex items-center gap-2">
-                          <span className="text-[10px] font-mono uppercase opacity-70 w-5">
-                            {cty.code}
-                          </span>
-                          <span className="truncate">{cty.name}</span>
-                        </span>
-                        {selectedCountryFilter === cty.code && (
-                          <Check className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="hidden sm:block">
-              <PWAInstallButton />
-            </div>
-
-            <span className="hidden sm:block h-5 w-px bg-white/10 mx-0.5" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={() => handleOpenHub("profiles")}
-              className="flex items-center gap-2 h-9 pl-1 pr-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/12 text-xs font-bold text-white transition-colors cursor-pointer shrink-0"
-              title={`Centro StreamFlow · Perfil: ${activeProfileName}`}
-              aria-label="Abrir Centro StreamFlow"
-            >
-              <ProfileAvatarBadge
-                avatar={activeProfileAvatar}
-                name={activeProfileName}
-                size="sm"
-                active
-              />
-              <span className="hidden md:inline max-w-[96px] truncate">{activeProfileName}</span>
-              <LayoutGrid className="w-3.5 h-3.5 text-zinc-300" />
-            </button>
-
             <NotificationCenter
               notifications={notifications}
               onOpenContent={handleOpenItem}
@@ -1202,29 +1103,13 @@ export default function Home({
               }}
             />
 
-            <div className="hidden lg:block">
-              <UserProfileMenu
-                user={user}
-                onOpenAccount={() => {
-                  setAccountSection("overview");
-                  setAccountOpen(true);
-                }}
-              />
-            </div>
-
-            {!user && (
-              <button
-                type="button"
-                onClick={handleGoogleLogin}
-                disabled={isLoggingIn}
-                className="hidden sm:flex items-center gap-1.5 accent-btn px-3.5 h-9 rounded-xl text-xs font-black transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                {isLoggingIn ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : null}
-                <span>{isLoggingIn ? "Accediendo..." : "Acceder"}</span>
-              </button>
-            )}
+            <UserProfileMenu
+              user={user}
+              onOpenAccount={() => {
+                setAccountSection("overview");
+                setAccountOpen(true);
+              }}
+            />
           </div>
         </div>
 
@@ -1418,7 +1303,10 @@ export default function Home({
         {selectedCountryFilter !== "ALL" && (
           <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0a0c]/90 backdrop-blur-md border border-white/12 text-xs">
             <span className="flex items-center gap-2 text-zinc-200">
-              <span>{SUPPORTED_COUNTRIES.find((c) => c.code === selectedCountryFilter)?.flag}</span>
+              <Globe className="w-4 h-4 text-zinc-300 shrink-0" />
+              <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-white/10 text-white">
+                {selectedCountryFilter}
+              </span>
               <span>
                 Disponible en{" "}
                 <strong>
@@ -1428,7 +1316,7 @@ export default function Home({
             </span>
             <button
               type="button"
-              onClick={() => setSelectedCountryFilter("ALL")}
+              onClick={() => handleCountryFilterChange("ALL")}
               className="text-white hover:text-zinc-300 font-bold cursor-pointer"
             >
               Ver todos
@@ -1480,11 +1368,12 @@ export default function Home({
             </div>
 
             {filteredContent.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
                 {filteredContent.map((item) => (
                   <ContentCard
                     key={item.id}
                     item={item}
+                    aspect={item.type === "music" ? "square" : "youtube"}
                     onClick={handleOpenItem}
                     isBookmarked={myListIds.includes(item.id)}
                     onToggleBookmark={handleToggleFavorite}
@@ -1558,10 +1447,11 @@ export default function Home({
                   {estrenosItems.map((item) => (
                     <div
                       key={item.id}
-                      className="w-[42vw] sm:w-[24vw] md:w-[19vw] lg:w-[15vw] max-w-[205px] shrink-0 snap-start"
+                      className="w-[44vw] sm:w-[175px] md:w-[300px] lg:w-[320px] shrink-0 snap-start"
                     >
                       <ContentCard
                         item={item}
+                        aspect={item.type === "music" ? "square" : "youtube"}
                         onClick={handleOpenItem}
                         isBookmarked={myListIds.includes(item.id)}
                         onToggleBookmark={handleToggleFavorite}
@@ -1711,11 +1601,12 @@ export default function Home({
                     </div>
 
                     {filteredContent.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
                         {filteredContent.map((item) => (
                           <ContentCard
                             key={item.id}
                             item={item}
+                            aspect={item.type === "music" ? "square" : "youtube"}
                             onClick={handleOpenItem}
                             isBookmarked={myListIds.includes(item.id)}
                             onToggleBookmark={handleToggleFavorite}
@@ -1788,11 +1679,12 @@ export default function Home({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-5">
-                          {uniqueContent.slice(0, 14).map((item) => (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
+                          {uniqueContent.slice(0, 12).map((item) => (
                             <ContentCard
                               key={item.id}
                               item={item}
+                              aspect={item.type === "music" ? "square" : "youtube"}
                               onClick={handleOpenItem}
                               isBookmarked={myListIds.includes(item.id)}
                               onToggleBookmark={handleToggleFavorite}
@@ -2350,8 +2242,8 @@ export default function Home({
               accountOpen ? "accent-text" : "text-zinc-500"
             )}
           >
-            <UserIcon className="w-5 h-5" />
-            <span>Cuenta</span>
+            <Settings className="w-5 h-5" />
+            <span>Ajustes</span>
           </button>
         </div>
       </nav>
@@ -2429,13 +2321,13 @@ export default function Home({
                     }
                   >
                     <VideoPlayer
-                      key={`${selectedVideoItem.id}-${activeEpisode?.number || 0}`}
+                      key={`${selectedVideoItem.id}-${activeEpisode?.season || 1}-${activeEpisode?.number || 0}`}
                       servers={activeVideoServers}
                       startTime={videoInitialStartTime}
                       onProgress={handleVideoProgress}
                       title={
                         activeEpisode
-                          ? `${selectedVideoItem.title} · Cap ${activeEpisode.number}: ${activeEpisode.title}`
+                          ? `${selectedVideoItem.title} · ${(activeEpisode.season || 1) > 1 ? `T${activeEpisode.season} ` : ""}Cap ${activeEpisode.number}: ${activeEpisode.title}`
                           : selectedVideoItem.title
                       }
                       nextEpisodeTitle={
@@ -2533,6 +2425,42 @@ export default function Home({
                     </div>
                   </div>
 
+                  {/* Enriched Anime / Series Metadata Chips */}
+                  {selectedVideoItem.animeDetails && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedVideoItem.animeDetails.studio && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white/6 border border-white/10 text-[11px] font-bold text-zinc-200">
+                          Estudio: {selectedVideoItem.animeDetails.studio}
+                        </span>
+                      )}
+                      {selectedVideoItem.animeDetails.score && (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/25 text-[11px] font-bold text-amber-200">
+                          Nota: {selectedVideoItem.animeDetails.score}
+                        </span>
+                      )}
+                      {selectedVideoItem.animeDetails.status && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/25 text-[11px] font-bold text-emerald-200">
+                          {selectedVideoItem.animeDetails.status}
+                        </span>
+                      )}
+                      {selectedVideoItem.animeDetails.totalEpisodes && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white/6 border border-white/10 text-[11px] font-bold text-zinc-300">
+                          {selectedVideoItem.animeDetails.totalEpisodes}
+                        </span>
+                      )}
+                      {selectedVideoItem.animeDetails.source && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white/6 border border-white/10 text-[11px] font-bold text-zinc-400">
+                          Origen: {selectedVideoItem.animeDetails.source}
+                        </span>
+                      )}
+                      {selectedVideoItem.animeDetails.hasSequel && (
+                        <span className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-[11px] font-bold text-red-200">
+                          Secuela: {selectedVideoItem.animeDetails.sequelTitle || "Temporada 2 disponible"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {selectedVideoItem.description && (
                     <p className="text-sm text-zinc-300 leading-relaxed bg-[#111114] p-4 rounded-2xl border border-white/8">
                       {selectedVideoItem.description}
@@ -2541,53 +2469,143 @@ export default function Home({
 
                   {selectedVideoItem.type === "series" &&
                     selectedVideoItem.episodes &&
-                    selectedVideoItem.episodes.length > 0 && (
-                      <div className="space-y-3 pt-2 border-t border-white/10">
-                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                          <Layers className="w-4 h-4 text-zinc-300" />
-                          Episodios ({selectedVideoItem.episodes.length})
-                        </h4>
+                    selectedVideoItem.episodes.length > 0 &&
+                    (() => {
+                      const allEps = selectedVideoItem.episodes || [];
+                      const seasonNumsSet = new Set<number>(
+                        allEps.map((e) => (e.season && e.season > 0 ? e.season : 1))
+                      );
+                      (selectedVideoItem.seasonInfo || []).forEach((s) => {
+                        if (s.seasonNumber > 0) seasonNumsSet.add(s.seasonNumber);
+                      });
+                      const seasonNums = Array.from(seasonNumsSet).sort((a, b) => a - b);
+                      const hasMultiSeasons = seasonNums.length > 1;
+                      const currentSeasonNum = seasonNums.includes(selectedSeason)
+                        ? selectedSeason
+                        : seasonNums[0];
+                      const visibleEps = hasMultiSeasons
+                        ? allEps.filter(
+                            (e) => (e.season && e.season > 0 ? e.season : 1) === currentSeasonNum
+                          )
+                        : allEps;
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
-                          {selectedVideoItem.episodes.map((ep) => (
-                            <button
-                              key={ep.number}
-                              type="button"
-                              onClick={() => handleSwitchEpisode(ep)}
-                              className={cn(
-                                "flex items-center gap-3 p-3 rounded-2xl border text-left transition-colors cursor-pointer",
-                                activeEpisode?.number === ep.number
-                                  ? "bg-white/12 border-white/60 text-white"
-                                  : "bg-[#111114] border-white/8 text-zinc-400 hover:border-white/20 hover:text-white"
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
-                                  activeEpisode?.number === ep.number
-                                    ? "accent-bg accent-fg"
-                                    : "bg-black text-zinc-300 border border-white/10"
-                                )}
-                              >
-                                #{ep.number}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-bold truncate text-white">
-                                  {ep.title}
-                                </p>
-                                <span className="text-[10px] text-zinc-500">
-                                  {ep.servers?.length || 1}{" "}
-                                  {ep.servers?.length === 1 ? "servidor" : "servidores"}
-                                </span>
+                      return (
+                        <div className="space-y-3 pt-2 border-t border-white/10">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                              <Layers className="w-4 h-4 text-zinc-300" />
+                              Episodios ({visibleEps.length})
+                            </h4>
+
+                            {hasMultiSeasons && (
+                              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                                {seasonNums.map((sNum) => {
+                                  const meta = selectedVideoItem.seasonInfo?.find(
+                                    (s) => s.seasonNumber === sNum
+                                  );
+                                  const count = allEps.filter(
+                                    (e) => (e.season && e.season > 0 ? e.season : 1) === sNum
+                                  ).length;
+                                  return (
+                                    <button
+                                      key={sNum}
+                                      type="button"
+                                      onClick={() => setSelectedSeason(sNum)}
+                                      className={cn(
+                                        "px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer shrink-0",
+                                        currentSeasonNum === sNum
+                                          ? "bg-white text-black border-white"
+                                          : "bg-white/6 text-zinc-300 border-white/12 hover:border-white/35"
+                                      )}
+                                      title={meta?.title || `Temporada ${sNum}`}
+                                    >
+                                      Temporada {sNum} ({count})
+                                    </button>
+                                  );
+                                })}
                               </div>
-                              {activeEpisode?.number === ep.number && (
-                                <Play className="w-3.5 h-3.5 text-white fill-current shrink-0" />
-                              )}
-                            </button>
-                          ))}
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-3 max-h-80 overflow-y-auto pr-1 custom-scrollbar">
+                            {visibleEps.map((ep, idx) => {
+                              const isEpActive =
+                                activeEpisode?.number === ep.number &&
+                                (activeEpisode?.season || 1) === (ep.season || 1);
+                              const epThumb =
+                                ep.thumbnailUrl?.trim() ||
+                                selectedVideoItem.backdropUrl?.trim() ||
+                                selectedVideoItem.posterUrl?.trim() ||
+                                cinemaDefaultPoster;
+                              return (
+                                <button
+                                  key={`${ep.season || 1}-${ep.number}-${idx}`}
+                                  type="button"
+                                  onClick={() => handleSwitchEpisode(ep)}
+                                  className={cn(
+                                    "group flex flex-row md:flex-col rounded-xl overflow-hidden border text-left transition-all cursor-pointer",
+                                    isEpActive
+                                      ? "bg-white/12 border-white/60 text-white"
+                                      : "bg-[#111114] border-white/10 text-zinc-300 hover:border-white/30 hover:text-white"
+                                  )}
+                                >
+                                  <div className="relative w-28 sm:w-32 md:w-full shrink-0 aspect-video bg-black overflow-hidden">
+                                    <img
+                                      src={parseImageUrl(epThumb)}
+                                      alt={ep.title || `Capítulo ${ep.number}`}
+                                      referrerPolicy="no-referrer"
+                                      loading="lazy"
+                                      onError={(e) => {
+                                        (e.currentTarget as HTMLImageElement).src =
+                                          cinemaDefaultPoster;
+                                      }}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
+                                    <span
+                                      className={cn(
+                                        "absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-black",
+                                        isEpActive
+                                          ? "accent-bg accent-fg"
+                                          : "bg-black/80 text-white border border-white/15"
+                                      )}
+                                    >
+                                      {hasMultiSeasons ? `T${ep.season || 1}·` : ""}CAP. {ep.number}
+                                    </span>
+                                    {ep.durationLabel && (
+                                      <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/85 text-[9px] font-mono font-bold text-white">
+                                        {ep.durationLabel}
+                                      </span>
+                                    )}
+                                    {isEpActive && (
+                                      <div className="absolute inset-0 flex items-center justify-center">
+                                        <div className="w-8 h-8 md:w-9 md:h-9 rounded-full accent-bg accent-fg flex items-center justify-center shadow-lg">
+                                          <Play className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current ml-0.5" />
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="p-2.5 flex flex-col justify-center min-w-0 space-y-0.5">
+                                    <p className="text-xs font-bold line-clamp-1 text-white">
+                                      {ep.title || `Episodio ${ep.number}`}
+                                    </p>
+                                    {ep.description && (
+                                      <p className="hidden md:line-clamp-1 text-[10px] text-zinc-400">
+                                        {ep.description}
+                                      </p>
+                                    )}
+                                    <span className="text-[10px] text-zinc-500">
+                                      {ep.servers?.length || 1}{" "}
+                                      {ep.servers?.length === 1 ? "servidor" : "servidores"}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                   <Suspense fallback={null}>
                     <ContentReviewsSection
@@ -2702,7 +2720,7 @@ export default function Home({
         </Suspense>
       )}
 
-      {/* Account Hub Modal */}
+      {/* Account & Settings Hub Modal */}
       {accountOpen && (
         <Suspense fallback={null}>
           <AccountModal
@@ -2722,6 +2740,12 @@ export default function Home({
               setPendingAdultItem(null);
               setAdultModalOpen(true);
             }}
+            selectedCountryFilter={selectedCountryFilter}
+            onChangeCountryFilter={handleCountryFilterChange}
+            onOpenHub={handleOpenHub}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            activeProfileName={activeProfileName}
+            activeProfileAvatar={activeProfileAvatar}
           />
         </Suspense>
       )}

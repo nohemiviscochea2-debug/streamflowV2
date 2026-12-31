@@ -12,7 +12,8 @@ import {
   UserCredential,
 } from "firebase/auth";
 import { auth, googleProvider } from "@/src/lib/firebase";
-import { apiUrl, getApiBaseUrl, isNativePlatform } from "@/src/lib/apiConfig";
+import { apiUrl, getApiBaseUrl, isNativePlatform, isTauriDesktop } from "@/src/lib/apiConfig";
+import { openExternalUrlNative } from "@/src/lib/rustBridge";
 
 export type ApkAuthMode = "signin" | "link";
 
@@ -29,32 +30,59 @@ function generateOpaqueState(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
 }
 
+const BRIDGE_STATE_TTL_MS = 10 * 60 * 1000;
+
 function savePendingBridgeState(state: string): void {
+  const payload = JSON.stringify({ state, at: Date.now() });
   try {
-    sessionStorage.setItem(BRIDGE_STATE_KEY, JSON.stringify({ state, at: Date.now() }));
+    sessionStorage.setItem(BRIDGE_STATE_KEY, payload);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(BRIDGE_STATE_KEY, payload);
   } catch {
     // ignore
   }
 }
 
 function readPendingBridgeState(): string {
+  const sources: Storage[] = [];
   try {
-    const raw = sessionStorage.getItem(BRIDGE_STATE_KEY);
-    if (!raw) return "";
-    const parsed = JSON.parse(raw) as { state?: string; at?: number };
-    if (!parsed?.state || !parsed.at || Date.now() - parsed.at > 5 * 60 * 1000) {
-      sessionStorage.removeItem(BRIDGE_STATE_KEY);
-      return "";
-    }
-    return parsed.state;
+    sources.push(sessionStorage);
   } catch {
-    return "";
+    // ignore
   }
+  try {
+    sources.push(localStorage);
+  } catch {
+    // ignore
+  }
+  for (const store of sources) {
+    try {
+      const raw = store.getItem(BRIDGE_STATE_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { state?: string; at?: number };
+      if (!parsed?.state || !parsed.at || Date.now() - parsed.at > BRIDGE_STATE_TTL_MS) {
+        store.removeItem(BRIDGE_STATE_KEY);
+        continue;
+      }
+      return parsed.state;
+    } catch {
+      // ignore
+    }
+  }
+  return "";
 }
 
 function clearPendingBridgeState(): void {
   try {
     sessionStorage.removeItem(BRIDGE_STATE_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.removeItem(BRIDGE_STATE_KEY);
   } catch {
     // ignore
   }
@@ -163,8 +191,12 @@ export async function applyGoogleTokensToSession(
 
 export async function signInOrLinkWithGoogleSmart(
   mode: ApkAuthMode = "signin",
-  onAwaitingApkBrowser?: () => void
-): Promise<{ status: "signed_in" | "awaiting_browser"; userCredential?: UserCredential }> {
+  onAwaitingApkBrowser?: (bridgeUrl?: string) => void
+): Promise<{
+  status: "signed_in" | "awaiting_browser";
+  userCredential?: UserCredential;
+  bridgeUrl?: string;
+}> {
   if (!isNativePlatform()) {
     if (mode === "link" && auth.currentUser) {
       const res = await linkWithPopup(auth.currentUser, googleProvider);
@@ -178,13 +210,22 @@ export async function signInOrLinkWithGoogleSmart(
     return { status: "signed_in", userCredential: res };
   }
 
-  // Capacitor Android: pass ONLY opaque CSRF state to system browser (zero tokens in URL)
   const state = generateOpaqueState();
   savePendingBridgeState(state);
   const baseUrl = getApiBaseUrl() || "https://streamflow.edgeone.dev";
-  const bridgeUrl = `${baseUrl}/?apkAuth=google&mode=${mode}&state=${encodeURIComponent(state)}`;
 
-  onAwaitingApkBrowser?.();
+  // Windows / Desktop EXE (Tauri + Rust): open OS default browser directly via Rust
+  // Never call Capacitor plugins on desktop.
+  if (isTauriDesktop()) {
+    const desktopBridgeUrl = `${baseUrl}/?apkAuth=google&mode=${mode}&state=${encodeURIComponent(state)}&client=desktop`;
+    onAwaitingApkBrowser?.(desktopBridgeUrl);
+    await openExternalUrlNative(desktopBridgeUrl);
+    return { status: "awaiting_browser", bridgeUrl: desktopBridgeUrl };
+  }
+
+  // Capacitor Android: pass ONLY opaque CSRF state to system browser (zero tokens in URL)
+  const bridgeUrl = `${baseUrl}/?apkAuth=google&mode=${mode}&state=${encodeURIComponent(state)}`;
+  onAwaitingApkBrowser?.(bridgeUrl);
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -200,7 +241,7 @@ export async function signInOrLinkWithGoogleSmart(
       if (!settled) {
         settled = true;
         cleanup();
-        resolve({ status: "awaiting_browser" });
+        resolve({ status: "awaiting_browser", bridgeUrl });
       }
     }, 120000);
 
@@ -232,7 +273,7 @@ export async function signInOrLinkWithGoogleSmart(
       }
     }).then((h) => {
       urlHandle = h;
-    });
+    }).catch(() => {});
 
     Browser.addListener("browserFinished", () => {
       setTimeout(() => {
@@ -240,19 +281,20 @@ export async function signInOrLinkWithGoogleSmart(
           settled = true;
           clearTimeout(timeout);
           cleanup();
-          resolve({ status: "awaiting_browser" });
+          resolve({ status: "awaiting_browser", bridgeUrl });
         }
       }, 1200);
     }).then((h) => {
       finishedHandle = h;
-    });
+    }).catch(() => {});
 
-    Browser.open({ url: bridgeUrl, presentationStyle: "popover" }).catch((err) => {
+    Browser.open({ url: bridgeUrl, presentationStyle: "popover" }).catch(() => {
+      // Allow manual completion via copied link / SFB code on devices without Custom Tabs (e.g. Android TV)
       if (!settled) {
         settled = true;
         clearTimeout(timeout);
         cleanup();
-        reject(err);
+        resolve({ status: "awaiting_browser", bridgeUrl });
       }
     });
   });

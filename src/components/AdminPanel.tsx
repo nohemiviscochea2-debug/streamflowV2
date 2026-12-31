@@ -39,6 +39,8 @@ import {
   MessageSquareText,
   Bug,
   Activity,
+  Wand2,
+  Clock,
 } from "lucide-react";
 import {
   auth,
@@ -77,6 +79,8 @@ import {
   ContentCategory,
   SUPPORTED_COUNTRIES,
   CoverSearchResult,
+  AnimeCatalogDetails,
+  SeasonMeta,
 } from "@/src/types";
 import { cn, parseImageUrl, compressImageFile } from "@/src/lib/utils";
 import {
@@ -95,6 +99,9 @@ import AdminSeasonalTab from "./AdminSeasonalTab";
 import AdminCommunityTab from "./AdminCommunityTab";
 import AdminReportsTab from "./AdminReportsTab";
 import AdminAdvancedTab from "./AdminAdvancedTab";
+import ThumbnailStudioModal, {
+  ThumbnailStudioApplyEpisodeMeta,
+} from "./ThumbnailStudioModal";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 
@@ -172,6 +179,21 @@ export default function AdminPanel() {
   const [coverSearchError, setCoverSearchError] = useState<string | null>(null);
   const [aiSources, setAiSources] = useState<{ title: string; url: string }[]>([]);
   const [aiSourceBadge, setAiSourceBadge] = useState<string | null>(null);
+
+  // AI YouTube Thumbnail Studio State
+  const [thumbStudioOpen, setThumbStudioOpen] = useState(false);
+  const [thumbStudioTarget, setThumbStudioTarget] = useState<
+    { kind: "main" } | { kind: "episode"; index: number }
+  >({ kind: "main" });
+  const episodeFileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingEpisodeIdx, setUploadingEpisodeIdx] = useState<number | null>(null);
+
+  // Rich Anime Catalog & Direct Seasons State
+  const [animeDetails, setAnimeDetails] = useState<AnimeCatalogDetails | null>(null);
+  const [seasonInfo, setSeasonInfo] = useState<SeasonMeta[]>([
+    { seasonNumber: 1, title: "Temporada 1" },
+  ]);
+  const [activeSeasonTab, setActiveSeasonTab] = useState<number>(1);
 
   const [deletingItem, setDeletingItem] = useState<{
     id: string;
@@ -317,6 +339,9 @@ export default function AdminPanel() {
     setType("movie");
     setServers([{ name: "Servidor Principal", url: "" }]);
     setEpisodes([]);
+    setAnimeDetails(null);
+    setSeasonInfo([{ seasonNumber: 1, title: "Temporada 1" }]);
+    setActiveSeasonTab(1);
     setAvailableCountries(ALL_COUNTRY_CODES);
     setIsEditingId(null);
   };
@@ -390,6 +415,11 @@ export default function AdminPanel() {
         }
         setType(meta.type);
         setAiSources(Array.isArray(meta.sources) ? meta.sources : []);
+        if (meta.animeDetails) {
+          setAnimeDetails(meta.animeDetails);
+        } else {
+          setAnimeDetails(null);
+        }
         const badge =
           meta.source === "gemini-grounded"
             ? "IA + Google Search"
@@ -472,13 +502,50 @@ export default function AdminPanel() {
     );
   };
 
+  const handleAddSeason = (suggestedTitle?: string, suggestedNumber?: number) => {
+    setSeasonInfo((prev) => {
+      const maxNum = prev.reduce((m, s) => Math.max(m, s.seasonNumber), 1);
+      const targetNum = suggestedNumber && suggestedNumber > 1 ? suggestedNumber : maxNum + 1;
+      if (prev.some((s) => s.seasonNumber === targetNum)) {
+        setActiveSeasonTab(targetNum);
+        return prev;
+      }
+      const next = [
+        ...prev,
+        {
+          seasonNumber: targetNum,
+          title: suggestedTitle?.trim() || `Temporada ${targetNum}`,
+        },
+      ].sort((a, b) => a.seasonNumber - b.seasonNumber);
+      setActiveSeasonTab(targetNum);
+      return next;
+    });
+    showToast("Apartado de nueva temporada habilitado.", "success");
+  };
+
+  const handleRemoveSeason = (seasonNumber: number) => {
+    if (seasonNumber <= 1) return;
+    setEpisodes((prev) => prev.filter((ep) => (ep.season || 1) !== seasonNumber));
+    setSeasonInfo((prev) => prev.filter((s) => s.seasonNumber !== seasonNumber));
+    setActiveSeasonTab(1);
+    showToast(`Temporada ${seasonNumber} eliminada del borrador.`, "success");
+  };
+
+  const handleUpdateSeasonTitle = (seasonNumber: number, newTitle: string) => {
+    setSeasonInfo((prev) =>
+      prev.map((s) => (s.seasonNumber === seasonNumber ? { ...s, title: newTitle } : s))
+    );
+  };
+
   const handleAddEpisode = () => {
     setEpisodes((prev) => {
-      const nextNum = prev.length + 1;
+      const seasonEps = prev.filter((e) => (e.season || 1) === activeSeasonTab);
+      const nextNum = seasonEps.length + 1;
       return [
         ...prev,
         {
           number: nextNum,
+          season: activeSeasonTab,
           title: `Episodio ${nextNum}`,
           servers: [{ name: "Servidor Principal", url: "" }],
         },
@@ -492,6 +559,40 @@ export default function AdminPanel() {
     setEpisodes((prev) =>
       prev.map((ep, idx) => (idx === epIndex ? { ...ep, title: newTitle } : ep))
     );
+  };
+  const handleEpisodeFieldChange = (
+    epIndex: number,
+    field: "thumbnailUrl" | "durationLabel" | "description",
+    value: string
+  ) => {
+    setEpisodes((prev) =>
+      prev.map((ep, idx) => (idx === epIndex ? { ...ep, [field]: value } : ep))
+    );
+  };
+  const handleEpisodeThumbnailUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    const targetIdx = uploadingEpisodeIdx;
+    e.target.value = "";
+    if (!file || targetIdx === null) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Selecciona un archivo de imagen válido (JPG, PNG o WebP).", "error");
+      return;
+    }
+    try {
+      const compressed = await compressImageFile(file, 640, 0.74);
+      if (compressed.length > 140000) {
+        showToast("La miniatura del capítulo es demasiado grande. Prueba otra imagen o usa enlace directo.", "error");
+        return;
+      }
+      handleEpisodeFieldChange(targetIdx, "thumbnailUrl", compressed);
+      showToast(`Miniatura cargada en Capítulo #${episodes[targetIdx]?.number || targetIdx + 1}`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "No se pudo procesar la miniatura del capítulo.", "error");
+    } finally {
+      setUploadingEpisodeIdx(null);
+    }
   };
   const handleAddEpisodeServer = (epIndex: number) => {
     setEpisodes((prev) =>
@@ -587,15 +688,40 @@ export default function AdminPanel() {
 
     const cleanedEpisodes =
       type === "series"
-        ? episodes.slice(0, 500).map((ep, idx) => ({
-            number: Number(ep.number) || idx + 1,
-            title: (ep.title || `Episodio ${idx + 1}`).trim(),
-            servers: (ep.servers || [])
-              .map((s) => ({ name: s.name.trim() || "Servidor", url: s.url.trim() }))
-              .filter((s) => s.url !== "")
-              .slice(0, 30),
-          }))
+        ? episodes.slice(0, 500).map((ep, idx) => {
+            const entry: Episode = {
+              number: Number(ep.number) || idx + 1,
+              season: ep.season && ep.season > 0 ? Math.floor(ep.season) : 1,
+              title: (ep.title || `Episodio ${idx + 1}`).trim(),
+              servers: (ep.servers || [])
+                .map((s) => ({ name: s.name.trim() || "Servidor", url: s.url.trim() }))
+                .filter((s) => s.url !== "")
+                .slice(0, 30),
+            };
+            const thumb = ep.thumbnailUrl?.trim();
+            if (thumb) {
+              entry.thumbnailUrl = thumb.startsWith("data:")
+                ? thumb
+                : parseImageUrl(thumb).slice(0, 2000);
+            }
+            const dur = ep.durationLabel?.trim();
+            if (dur) entry.durationLabel = dur.slice(0, 24);
+            const desc = ep.description?.trim();
+            if (desc) entry.description = desc.slice(0, 600);
+            return entry;
+          })
         : [];
+
+    if (cleanedEpisodes.length > 0) {
+      const approxBytes = JSON.stringify(cleanedEpisodes).length + optimizedPoster.length;
+      if (approxBytes > 860000) {
+        showToast(
+          "Las miniaturas integradas superan el límite seguro por ficha. Usa enlaces HTTPS directos para capítulos con muchos episodios.",
+          "error"
+        );
+        return;
+      }
+    }
 
     if ((type === "movie" || type === "music") && cleanedServers.length === 0) {
       showToast("Agrega al menos un enlace de reproducción válido", "error");
@@ -637,12 +763,54 @@ export default function AdminPanel() {
 
     if (year.trim()) payload.year = year.trim().slice(0, 10);
     if (parsedTags.length > 0) payload.tags = parsedTags;
-    if (backdropUrl.trim()) payload.backdropUrl = parseImageUrl(backdropUrl.trim()).slice(0, 1500);
+    if (backdropUrl.trim()) {
+      const cleanBackdrop = parseImageUrl(backdropUrl.trim());
+      if (cleanBackdrop.length <= 1900 && !cleanBackdrop.startsWith("data:")) {
+        payload.backdropUrl = cleanBackdrop;
+      }
+    }
     if (type === "music" && artist.trim()) {
       payload.artist = artist.trim().slice(0, 150);
     }
     if (type === "music" && album.trim()) {
       payload.album = album.trim().slice(0, 150);
+    }
+    if (type === "series") {
+      const uniqueSeasons = Array.from(
+        new Set([
+          ...seasonInfo.map((s) => s.seasonNumber),
+          ...cleanedEpisodes.map((e) => e.season || 1),
+        ])
+      ).sort((a, b) => a - b);
+      payload.seasonCount = Math.min(30, Math.max(1, uniqueSeasons.length));
+      payload.seasonInfo = uniqueSeasons.slice(0, 30).map((sNum) => {
+        const meta = seasonInfo.find((s) => s.seasonNumber === sNum);
+        const count = cleanedEpisodes.filter((e) => (e.season || 1) === sNum).length;
+        return {
+          seasonNumber: sNum,
+          title: (meta?.title || `Temporada ${sNum}`).slice(0, 140),
+          episodeCount: count,
+        };
+      });
+    }
+    if (animeDetails) {
+      const cleanAnime: Record<string, any> = {};
+      if (animeDetails.studio) cleanAnime.studio = String(animeDetails.studio).slice(0, 80);
+      if (animeDetails.score) cleanAnime.score = String(animeDetails.score).slice(0, 32);
+      if (animeDetails.status) cleanAnime.status = String(animeDetails.status).slice(0, 48);
+      if (animeDetails.totalEpisodes) cleanAnime.totalEpisodes = String(animeDetails.totalEpisodes).slice(0, 48);
+      if (animeDetails.source) cleanAnime.source = String(animeDetails.source).slice(0, 60);
+      if (animeDetails.rating) cleanAnime.rating = String(animeDetails.rating).slice(0, 40);
+      if (animeDetails.japaneseTitle) cleanAnime.japaneseTitle = String(animeDetails.japaneseTitle).slice(0, 140);
+      if (typeof animeDetails.hasSequel === "boolean") cleanAnime.hasSequel = animeDetails.hasSequel;
+      if (animeDetails.sequelTitle) cleanAnime.sequelTitle = String(animeDetails.sequelTitle).slice(0, 160);
+      if (typeof animeDetails.sequelMalId === "number") cleanAnime.sequelMalId = animeDetails.sequelMalId;
+      if (Array.isArray(animeDetails.sequels) && animeDetails.sequels.length > 0) {
+        cleanAnime.sequels = animeDetails.sequels.slice(0, 5);
+      }
+      if (Object.keys(cleanAnime).length > 0) {
+        payload.animeDetails = cleanAnime;
+      }
     }
 
     try {
@@ -725,16 +893,35 @@ export default function AdminPanel() {
         ? item.servers
         : [{ name: "Servidor Principal", url: "" }]
     );
-    setEpisodes(
-      (item.episodes || []).map((ep, idx) => ({
-        number: ep.number || idx + 1,
-        title: ep.title || `Episodio ${idx + 1}`,
-        servers:
-          ep.servers && ep.servers.length > 0
-            ? ep.servers
-            : [{ name: "Servidor Principal", url: "" }],
-      }))
+    const loadedEpisodes = (item.episodes || []).map((ep, idx) => ({
+      number: ep.number || idx + 1,
+      season: ep.season && ep.season > 0 ? ep.season : 1,
+      title: ep.title || `Episodio ${idx + 1}`,
+      ...(ep.thumbnailUrl ? { thumbnailUrl: ep.thumbnailUrl } : {}),
+      ...(ep.durationLabel ? { durationLabel: ep.durationLabel } : {}),
+      ...(ep.description ? { description: ep.description } : {}),
+      servers:
+        ep.servers && ep.servers.length > 0
+          ? ep.servers
+          : [{ name: "Servidor Principal", url: "" }],
+    }));
+    setEpisodes(loadedEpisodes);
+
+    const detectedSeasonNums = Array.from(
+      new Set([
+        1,
+        ...loadedEpisodes.map((e) => e.season || 1),
+        ...((item.seasonInfo || []).map((s) => s.seasonNumber) || []),
+      ])
+    ).sort((a, b) => a - b);
+    setSeasonInfo(
+      detectedSeasonNums.map((sNum) => {
+        const existing = item.seasonInfo?.find((s) => s.seasonNumber === sNum);
+        return existing || { seasonNumber: sNum, title: `Temporada ${sNum}` };
+      })
     );
+    setActiveSeasonTab(1);
+    setAnimeDetails(item.animeDetails || null);
 
     setAvailableCountries(
       item.availableCountries && item.availableCountries.length > 0
@@ -1450,6 +1637,72 @@ export default function AdminPanel() {
                   </div>
                 )}
 
+                {/* Enriched Anime Details Card + Direct Season 2 Detection */}
+                {animeDetails && (
+                  <div className="mt-2 p-3.5 rounded-2xl bg-black/75 border border-white/12 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-zinc-200">
+                        Ficha completa del Anime
+                        {animeDetails.japaneseTitle ? ` · ${animeDetails.japaneseTitle}` : ""}
+                      </span>
+                      {animeDetails.score && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200">
+                          Puntuación: {animeDetails.score}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {animeDetails.studio && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/6 border border-white/10 text-zinc-200 font-semibold">
+                          Estudio: {animeDetails.studio}
+                        </span>
+                      )}
+                      {animeDetails.status && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/25 text-emerald-200 font-semibold">
+                          Estado: {animeDetails.status}
+                        </span>
+                      )}
+                      {animeDetails.totalEpisodes && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/6 border border-white/10 text-zinc-200 font-semibold">
+                          {animeDetails.totalEpisodes}
+                        </span>
+                      )}
+                      {animeDetails.source && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/6 border border-white/10 text-zinc-300 font-semibold">
+                          Origen: {animeDetails.source}
+                        </span>
+                      )}
+                      {animeDetails.rating && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/6 border border-white/10 text-zinc-400 font-semibold">
+                          {animeDetails.rating}
+                        </span>
+                      )}
+                    </div>
+
+                    {animeDetails.hasSequel && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-red-600/12 border border-red-500/35">
+                        <div className="text-xs text-red-100">
+                          <span className="font-black">Segunda temporada detectada:</span>{" "}
+                          {animeDetails.sequelTitle || "Secuela oficial confirmada"}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (type !== "series") setType("series");
+                            handleAddSeason(animeDetails.sequelTitle || "Temporada 2", 2);
+                          }}
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {seasonInfo.some((s) => s.seasonNumber === 2)
+                            ? "Ir a Temporada 2"
+                            : "Habilitar Temporada 2"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <input
                     type="text"
@@ -1601,6 +1854,19 @@ export default function AdminPanel() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      onClick={() => {
+                        setThumbStudioTarget({ kind: "main" });
+                        setThumbStudioOpen(true);
+                      }}
+                      disabled={!title.trim()}
+                      className="bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>Generar Miniatura IA</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => void handleFindRealCovers()}
                       disabled={!title.trim()}
                       className="accent-btn disabled:opacity-40 text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
@@ -1639,7 +1905,7 @@ export default function AdminPanel() {
                   placeholder={
                     type === "music"
                       ? "Pega URL de carátula o busca una portada real arriba"
-                      : "Pega enlace de portada, sube una foto o pulsa 'Buscar portadas reales'"
+                      : "Pega enlace de portada/miniatura, sube una foto o genera una con IA"
                   }
                 />
 
@@ -1648,7 +1914,7 @@ export default function AdminPanel() {
                   value={backdropUrl}
                   onChange={(e) => setBackdropUrl(e.target.value)}
                   className="w-full bg-[#0d0d10] border border-white/10 focus:border-white/45 text-white rounded-xl p-2.5 text-xs outline-none transition-colors"
-                  placeholder="Opcional: enlace de fondo panorámico (16:9) para el Hero"
+                  placeholder="Opcional: enlace HTTPS panorámico (16:9) para portada YouTube y Hero"
                 />
 
                 {type === "music" && !posterUrl && (
@@ -1664,23 +1930,85 @@ export default function AdminPanel() {
                   </div>
                 )}
 
-                {posterUrl && (
-                  <div className="flex items-center gap-4 pt-2 border-t border-white/8">
-                    <div className="w-16 h-24 rounded-lg overflow-hidden bg-black shrink-0 border border-white/12">
-                      <img
-                        src={parseImageUrl(posterUrl)}
-                        alt="Vista previa"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src =
-                            type === "music" ? musicVinylCover : cinemaDefaultPoster;
-                        }}
-                      />
+                {(posterUrl || backdropUrl) && (
+                  <div className="pt-3 border-t border-white/8 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5">
+                        <CheckCircle className="w-4 h-4" />
+                        {type === "music"
+                          ? "Carátula lista para publicar"
+                          : "Vista previa estilo YouTube (16:9)"}
+                      </span>
+                      {type !== "music" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setThumbStudioTarget({ kind: "main" });
+                            setThumbStudioOpen(true);
+                          }}
+                          className="text-[11px] font-bold text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Wand2 className="w-3 h-3" /> Editar con IA
+                        </button>
+                      )}
                     </div>
-                    <p className="text-xs text-emerald-400 font-bold flex items-center gap-1.5">
-                      <CheckCircle className="w-4 h-4" /> Portada lista para publicar
-                    </p>
+
+                    {type === "music" ? (
+                      <div className="flex items-center gap-3">
+                        <div className="w-20 h-20 rounded-xl overflow-hidden bg-black shrink-0 border border-white/12">
+                          <img
+                            src={parseImageUrl(posterUrl)}
+                            alt="Vista previa"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = musicVinylCover;
+                            }}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white truncate">
+                            {title || "Título de la canción"}
+                          </p>
+                          <p className="text-xs text-zinc-400 truncate">
+                            {artist || "Artista"} {album ? `· ${album}` : ""}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="max-w-sm space-y-2">
+                        <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black border border-white/12">
+                          <img
+                            src={parseImageUrl(backdropUrl || posterUrl)}
+                            alt="Vista previa 16:9"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = cinemaDefaultPoster;
+                            }}
+                          />
+                          <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-bold text-white border border-white/10">
+                            {type === "series"
+                              ? `${episodes.length || 1} CAP.`
+                              : "HD 16:9"}
+                          </div>
+                        </div>
+                        <div className="flex items-start gap-2.5 px-0.5">
+                          <div className="w-8 h-8 rounded-full bg-zinc-800 border border-white/12 flex items-center justify-center text-xs font-black text-white shrink-0">
+                            {(category || "S").slice(0, 1).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-white line-clamp-2 leading-tight">
+                              {title || "Título del video"}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {isCustomCategory ? customCategoryInput || "Otros" : category}
+                              {year ? ` · ${year}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1823,57 +2151,227 @@ export default function AdminPanel() {
                 </div>
               )}
 
-              {/* Episodes for Series */}
+              {/* Episodes & Seasons for Series / Anime */}
               {type === "series" && (
                 <div className="space-y-4 bg-zinc-950/60 p-4 sm:p-5 rounded-2xl border border-white/8">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-white flex items-center gap-2">
                         <Layers className="w-4 h-4 text-white" />
-                        Capítulos y Servidores
+                        Temporadas, Capítulos y Servidores
                       </h3>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleAddEpisode}
-                      className="text-xs font-bold text-white bg-white/10 hover:bg-white/18 border border-white/20 px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Añadir Capítulo
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleAddSeason()}
+                        className="text-xs font-bold text-red-200 bg-red-600/18 hover:bg-red-600/30 border border-red-500/35 px-3 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {seasonInfo.some((s) => s.seasonNumber === 2)
+                          ? `Añadir Temporada ${seasonInfo.reduce((m, s) => Math.max(m, s.seasonNumber), 1) + 1}`
+                          : "Añadir Temporada 2"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddEpisode}
+                        className="text-xs font-bold text-white bg-white/10 hover:bg-white/18 border border-white/20 px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Añadir Capítulo (T{activeSeasonTab})
+                      </button>
+                    </div>
                   </div>
 
-                  {episodes.length === 0 ? (
+                  {/* Direct Season Tabs */}
+                  <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
+                    {seasonInfo.map((s) => {
+                      const count = episodes.filter((e) => (e.season || 1) === s.seasonNumber).length;
+                      const isActive = activeSeasonTab === s.seasonNumber;
+                      return (
+                        <div key={s.seasonNumber} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSeasonTab(s.seasonNumber)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors",
+                              isActive
+                                ? "bg-white text-black border-white"
+                                : "bg-black text-zinc-300 border-white/12 hover:border-white/35"
+                            )}
+                          >
+                            Temporada {s.seasonNumber} ({count})
+                          </button>
+                          {s.seasonNumber > 1 && isActive && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSeason(s.seasonNumber)}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 cursor-pointer"
+                              title={`Eliminar Temporada ${s.seasonNumber}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Season Name Editor */}
+                  {seasonInfo.length > 1 && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-zinc-400 shrink-0">
+                        Nombre T{activeSeasonTab}:
+                      </span>
+                      <input
+                        type="text"
+                        value={
+                          seasonInfo.find((s) => s.seasonNumber === activeSeasonTab)?.title ||
+                          `Temporada ${activeSeasonTab}`
+                        }
+                        onChange={(e) => handleUpdateSeasonTitle(activeSeasonTab, e.target.value)}
+                        placeholder={`Ej. Temporada ${activeSeasonTab}`}
+                        className="flex-1 bg-black border border-white/12 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-white/45"
+                      />
+                    </div>
+                  )}
+
+                  {episodes.filter((e) => (e.season || 1) === activeSeasonTab).length === 0 ? (
                     <div className="text-center py-8 text-zinc-500 text-xs border border-dashed border-zinc-800 rounded-2xl p-6">
-                      Pulsa en "Añadir Capítulo" para agregar episodios.
+                      Pulsa en &quot;Añadir Capítulo (T{activeSeasonTab})&quot; para agregar episodios a la Temporada {activeSeasonTab}.
                     </div>
                   ) : (
-                    <div className="max-h-[460px] overflow-y-auto space-y-4 pr-1.5 custom-scrollbar">
-                      {episodes.map((ep, epIdx) => (
+                    <>
+                    <input
+                      type="file"
+                      ref={episodeFileInputRef}
+                      onChange={handleEpisodeThumbnailUpload}
+                      accept="image/*"
+                      className="hidden"
+                    />
+                    <div className="max-h-[540px] overflow-y-auto space-y-4 pr-1.5 custom-scrollbar">
+                      {episodes
+                        .map((ep, realIdx) => ({ ep, realIdx }))
+                        .filter(({ ep }) => (ep.season || 1) === activeSeasonTab)
+                        .map(({ ep, realIdx: epIdx }) => (
                         <div
                           key={epIdx}
                           className="bg-zinc-900/80 p-3.5 rounded-2xl border border-zinc-800 space-y-3"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold text-zinc-200">
-                              Capítulo #{ep.number}
+                              T{activeSeasonTab} · Capítulo #{ep.number}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveEpisode(epIdx)}
-                              className="text-zinc-500 hover:text-red-400 p-1 rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setThumbStudioTarget({ kind: "episode", index: epIdx });
+                                  setThumbStudioOpen(true);
+                                }}
+                                disabled={!title.trim()}
+                                className="px-2.5 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/35 border border-red-500/35 text-[11px] font-bold text-red-300 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                              >
+                                <Wand2 className="w-3 h-3" /> Miniatura IA
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveEpisode(epIdx)}
+                                className="text-zinc-500 hover:text-red-400 p-1 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
 
-                          <input
-                            placeholder="Título del episodio..."
-                            value={ep.title}
-                            onChange={(e) =>
-                              handleEpisodeTitleChange(epIdx, e.target.value)
-                            }
-                            className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2.5 text-xs outline-none focus:border-white/50"
-                          />
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                            {/* Episode 16:9 Thumbnail Preview */}
+                            <div className="sm:col-span-4 space-y-1.5">
+                              <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-white/10">
+                                <img
+                                  src={
+                                    parseImageUrl(
+                                      ep.thumbnailUrl || backdropUrl || posterUrl
+                                    ) || cinemaDefaultPoster
+                                  }
+                                  alt={`Miniatura capítulo ${ep.number}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src =
+                                      cinemaDefaultPoster;
+                                  }}
+                                />
+                                {ep.durationLabel && (
+                                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 text-[9px] font-bold text-white">
+                                    {ep.durationLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUploadingEpisodeIdx(epIdx);
+                                  episodeFileInputRef.current?.click();
+                                }}
+                                className="w-full py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/12 text-[10px] font-bold text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Upload className="w-3 h-3" /> Subir imagen 16:9
+                              </button>
+                            </div>
+
+                            {/* Episode Fields */}
+                            <div className="sm:col-span-8 space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input
+                                  placeholder="Título del episodio..."
+                                  value={ep.title}
+                                  onChange={(e) =>
+                                    handleEpisodeTitleChange(epIdx, e.target.value)
+                                  }
+                                  className="sm:col-span-2 bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2.5 text-xs outline-none focus:border-white/50"
+                                />
+                                <div className="relative">
+                                  <Clock className="w-3 h-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                  <input
+                                    placeholder="24:10"
+                                    value={ep.durationLabel || ""}
+                                    onChange={(e) =>
+                                      handleEpisodeFieldChange(
+                                        epIdx,
+                                        "durationLabel",
+                                        e.target.value
+                                      )
+                                    }
+                                    className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2.5 pl-7 text-xs outline-none focus:border-white/50"
+                                  />
+                                </div>
+                              </div>
+                              <input
+                                placeholder="URL de miniatura 16:9 del capítulo (opcional)"
+                                value={ep.thumbnailUrl || ""}
+                                onChange={(e) =>
+                                  handleEpisodeFieldChange(
+                                    epIdx,
+                                    "thumbnailUrl",
+                                    e.target.value
+                                  )
+                                }
+                                className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2 text-[11px] outline-none focus:border-white/50"
+                              />
+                              <input
+                                placeholder="Resumen corto del capítulo (opcional)"
+                                value={ep.description || ""}
+                                onChange={(e) =>
+                                  handleEpisodeFieldChange(
+                                    epIdx,
+                                    "description",
+                                    e.target.value
+                                  )
+                                }
+                                className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-2 text-[11px] outline-none focus:border-white/50"
+                              />
+                            </div>
+                          </div>
 
                           <div className="space-y-2 pt-1 border-t border-white/5">
                             <div className="flex items-center justify-between">
@@ -1940,6 +2438,7 @@ export default function AdminPanel() {
                         </div>
                       ))}
                     </div>
+                    </>
                   )}
                 </div>
               )}
@@ -2418,6 +2917,87 @@ export default function AdminPanel() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* AI YouTube-Style Thumbnail Studio Modal */}
+      {thumbStudioOpen && (
+        <ThumbnailStudioModal
+          isOpen={thumbStudioOpen}
+          onClose={() => setThumbStudioOpen(false)}
+          initialTitle={title}
+          initialCategory={isCustomCategory ? customCategoryInput || "Otros" : category}
+          initialType={type}
+          initialYear={year}
+          initialEyebrow={
+            [
+              (isCustomCategory ? customCategoryInput || "Otros" : category).toUpperCase(),
+              year,
+              animeDetails?.studio?.toUpperCase(),
+              animeDetails?.score,
+            ]
+              .filter(Boolean)
+              .join("  ·  ")
+          }
+          initialDescription={
+            thumbStudioTarget.kind === "episode"
+              ? episodes[thumbStudioTarget.index]?.description || description
+              : description
+          }
+          initialEpisodeNumber={
+            thumbStudioTarget.kind === "episode"
+              ? episodes[thumbStudioTarget.index]?.number
+              : undefined
+          }
+          initialEpisodeTitle={
+            thumbStudioTarget.kind === "episode"
+              ? episodes[thumbStudioTarget.index]?.title
+              : undefined
+          }
+          initialDurationLabel={
+            thumbStudioTarget.kind === "episode"
+              ? episodes[thumbStudioTarget.index]?.durationLabel
+              : undefined
+          }
+          initialImageUrl={
+            thumbStudioTarget.kind === "episode"
+              ? episodes[thumbStudioTarget.index]?.thumbnailUrl || backdropUrl || posterUrl
+              : backdropUrl || posterUrl
+          }
+          onApplyToPoster={(dataUrl) => {
+            setPosterUrl(dataUrl);
+            showToast("Miniatura 16:9 aplicada como portada principal", "success");
+          }}
+          onApplyToBackdropUrl={(httpsUrl) => {
+            setBackdropUrl(httpsUrl);
+            if (!posterUrl.trim()) setPosterUrl(httpsUrl);
+            showToast("Enlace panorámico 16:9 aplicado al fondo", "success");
+          }}
+          onApplyToEpisode={(
+            epNumber: number,
+            dataUrl: string,
+            meta?: ThumbnailStudioApplyEpisodeMeta
+          ) => {
+            const targetIdx =
+              thumbStudioTarget.kind === "episode" ? thumbStudioTarget.index : -1;
+            setEpisodes((prev) =>
+              prev.map((ep, idx) => {
+                if (targetIdx >= 0 ? idx !== targetIdx : ep.number !== epNumber) return ep;
+                const isGenericTitle =
+                  !ep.title.trim() ||
+                  /^episodio\s+\d+$/i.test(ep.title.trim()) ||
+                  /^cap[ií]tulo\s+\d+$/i.test(ep.title.trim());
+                return {
+                  ...ep,
+                  thumbnailUrl: dataUrl,
+                  title: isGenericTitle && meta?.title ? meta.title : ep.title,
+                  durationLabel: ep.durationLabel || meta?.durationLabel || ep.durationLabel,
+                  description: ep.description || (meta?.description ? meta.description.slice(0, 400) : ep.description),
+                };
+              })
+            );
+            showToast(`Miniatura IA aplicada al Capítulo #${epNumber}`, "success");
+          }}
+        />
       )}
     </div>
   );

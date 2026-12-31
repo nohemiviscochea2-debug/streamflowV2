@@ -7,6 +7,40 @@ export interface Episode {
   number: number;
   title: string;
   servers: Server[];
+  season?: number;
+  thumbnailUrl?: string;
+  description?: string;
+  durationLabel?: string;
+}
+
+export interface SeasonMeta {
+  seasonNumber: number;
+  title: string;
+  year?: string;
+  status?: string;
+  episodeCount?: number;
+  malId?: number;
+}
+
+export interface AnimeSequelInfo {
+  title: string;
+  year?: string;
+  malId?: number;
+  type?: string;
+}
+
+export interface AnimeCatalogDetails {
+  studio?: string;
+  score?: string;
+  status?: string;
+  totalEpisodes?: string;
+  source?: string;
+  rating?: string;
+  japaneseTitle?: string;
+  hasSequel?: boolean;
+  sequelTitle?: string;
+  sequelMalId?: number;
+  sequels?: AnimeSequelInfo[];
 }
 
 export type ContentCategory =
@@ -78,6 +112,9 @@ export interface ContentItem {
   durationSeconds?: number;
   searchKeywords?: string[];
   availableCountries?: string[];
+  seasonCount?: number;
+  seasonInfo?: SeasonMeta[];
+  animeDetails?: AnimeCatalogDetails;
 }
 
 export interface CountryOption {

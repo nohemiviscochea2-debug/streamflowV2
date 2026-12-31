@@ -99,3 +99,17 @@ export async function sanitizePlainTextNative(input: string, maxLen = 500): Prom
   }
   return input.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, maxLen);
 }
+
+/**
+ * Opens an authorized HTTPS URL in the OS default browser via Rust when running on desktop.
+ */
+export async function openExternalUrlNative(url: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    return await invoke<boolean>("open_external_url", { url });
+  } catch {
+    return false;
+  }
+}
+

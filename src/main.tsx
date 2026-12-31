@@ -2,6 +2,9 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initAppLanguage } from './lib/i18n';
+
+initAppLanguage();
 
 // Clear any previously registered dev-mode service worker & stale caches so updated modules load cleanly
 if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

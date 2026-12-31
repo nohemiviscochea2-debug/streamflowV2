@@ -1,4 +1,4 @@
-import { ContentItem, CoverSearchResult } from "@/src/types";
+import { AnimeCatalogDetails, ContentItem, CoverSearchResult } from "@/src/types";
 import { apiUrl } from "@/src/lib/apiConfig";
 import {
   buildClientCatalogMetadata,
@@ -30,6 +30,84 @@ export interface GeneratedMetadata {
   source?: "gemini-grounded" | "gemini-helium" | "catalog-browser" | "fallback";
   sources?: { title: string; url: string }[];
   coverCandidates?: CoverSearchResult[];
+  animeDetails?: AnimeCatalogDetails;
+}
+
+async function fetchBrowserAnimeDetails(query: string): Promise<AnimeCatalogDetails | undefined> {
+  const clean = cleanCatalogQuery(query).clean;
+  if (!clean) return undefined;
+  try {
+    const res = await fetch(
+      `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(clean)}&limit=5&sfw=true`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) return undefined;
+    const json = (await res.json()) as any;
+    const items: any[] = Array.isArray(json?.data) ? json.data : [];
+    const first = items[0];
+    if (!first?.mal_id) return undefined;
+
+    const sequels: { title: string; year?: string; malId?: number; type?: string }[] = [];
+    try {
+      const relRes = await fetch(`https://api.jikan.moe/v4/anime/${first.mal_id}/relations`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (relRes.ok) {
+        const relJson = (await relRes.json()) as any;
+        for (const rel of Array.isArray(relJson?.data) ? relJson.data : []) {
+          if (String(rel?.relation || "").toLowerCase() === "sequel") {
+            for (const ent of Array.isArray(rel?.entry) ? rel.entry : []) {
+              if (ent?.name) {
+                sequels.push({
+                  title: String(ent.name).slice(0, 160),
+                  malId: typeof ent.mal_id === "number" ? ent.mal_id : undefined,
+                  type: String(ent.type || "anime"),
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
+    const st = String(first.status || "").toLowerCase();
+    const statusLabel = st.includes("currently airing")
+      ? "En emisión"
+      : st.includes("finished")
+      ? "Finalizado"
+      : st.includes("not yet")
+      ? "Próximamente"
+      : first.status
+      ? String(first.status)
+      : undefined;
+
+    return {
+      studio:
+        Array.isArray(first.studios) && first.studios[0]?.name
+          ? String(first.studios[0].name)
+          : undefined,
+      score:
+        typeof first.score === "number" && first.score > 0
+          ? `${first.score.toFixed(1)} / 10`
+          : undefined,
+      status: statusLabel,
+      totalEpisodes:
+        typeof first.episodes === "number" && first.episodes > 0
+          ? `${first.episodes} episodios`
+          : undefined,
+      source: first.source ? String(first.source) : undefined,
+      rating: first.rating ? String(first.rating) : undefined,
+      japaneseTitle: first.title_japanese ? String(first.title_japanese) : undefined,
+      hasSequel: sequels.length > 0,
+      sequelTitle: sequels[0]?.title,
+      sequelMalId: sequels[0]?.malId,
+      sequels: sequels.slice(0, 5),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 async function postJsonWithShortTimeout(
@@ -190,10 +268,31 @@ export async function generateContentMetadata(
           ? serverData.sources
           : browserBundle?.sources || [],
       coverCandidates: mergedCovers.slice(0, 16),
+      animeDetails:
+        serverData.animeDetails ||
+        (serverData.category === "Anime"
+          ? await fetchBrowserAnimeDetails(serverData.suggestedPosterKeyword || serverData.title || cleanTitle)
+          : undefined),
+    };
+  }
+
+  // Handle server fallback that still returned real Jikan animeDetails
+  if (serverJson?.data?.animeDetails) {
+    const serverAnime = serverJson.data as GeneratedMetadata;
+    return {
+      ...serverAnime,
+      source: "catalog-browser",
+      sources: browserBundle?.sources || [],
+      coverCandidates: browserBundle?.coverCandidates || serverAnime.coverCandidates || [],
+      animeDetails: serverAnime.animeDetails,
     };
   }
 
   if (browserBundle && browserBundle.foundRealData) {
+    const animeDetails =
+      browserBundle.category === "Anime"
+        ? await fetchBrowserAnimeDetails(browserBundle.suggestedPosterKeyword || browserBundle.title || cleanTitle)
+        : undefined;
     return {
       title: browserBundle.title,
       description: browserBundle.description,
@@ -205,6 +304,7 @@ export async function generateContentMetadata(
       source: "catalog-browser",
       sources: browserBundle.sources,
       coverCandidates: browserBundle.coverCandidates,
+      animeDetails,
     };
   }
 

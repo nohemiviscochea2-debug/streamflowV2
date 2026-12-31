@@ -193,6 +193,32 @@ pub fn clean_plain_text(input: &str, max_len: usize) -> String {
         .to_string()
 }
 
+pub fn is_safe_external_https_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let parsed = Url::parse(trimmed).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    match parsed.scheme() {
+        "https" => Some(parsed.to_string()),
+        "http" => {
+            let host = parsed.host_str()?.to_lowercase();
+            if host == "localhost" || host == "127.0.0.1" {
+                Some(parsed.to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 #[tauri::command]
 fn get_native_system_info() -> NativeSystemInfo {
     NativeSystemInfo {
@@ -223,6 +249,35 @@ fn sanitize_plain_text(input: String, max_len: usize) -> String {
     clean_plain_text(&input, max_len)
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<bool, String> {
+    let safe_url = is_safe_external_https_url(&url)
+        .ok_or_else(|| "Solo se permiten enlaces HTTPS seguros.".to_string())?;
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", &safe_url])
+        .spawn()
+        .map(|_| true)
+        .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(&safe_url)
+        .spawn()
+        .map(|_| true)
+        .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open")
+        .arg(&safe_url)
+        .spawn()
+        .map(|_| true)
+        .map_err(|e| format!("No se pudo abrir el navegador: {}", e))?;
+
+    Ok(status)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(not(test))]
@@ -233,7 +288,8 @@ pub fn run() {
                 validate_media_url,
                 evaluate_offline_source,
                 compute_sha256_hex,
-                sanitize_plain_text
+                sanitize_plain_text,
+                open_external_url
             ])
             .run(tauri::generate_context!())
             .expect("No se pudo iniciar la aplicación nativa StreamFlow");
@@ -276,5 +332,15 @@ mod tests {
     fn sanitizes_control_characters_and_truncates() {
         assert_eq!(clean_plain_text("Hola\u{0000}\u{0007}Mundo", 20), "HolaMundo");
         assert_eq!(clean_plain_text("1234567890", 4), "1234");
+    }
+
+    #[test]
+    fn validates_external_browser_urls() {
+        assert!(is_safe_external_https_url("https://streamflow.edgeone.dev/?apkAuth=google").is_some());
+        assert!(is_safe_external_https_url("http://localhost:3000/?apkAuth=google").is_some());
+        assert!(is_safe_external_https_url("http://example.com").is_none());
+        assert!(is_safe_external_https_url("javascript:alert(1)").is_none());
+        assert!(is_safe_external_https_url("file:///C:/Windows/System32/cmd.exe").is_none());
+        assert!(is_safe_external_https_url("https://user:pass@streamflow.edgeone.dev").is_none());
     }
 }

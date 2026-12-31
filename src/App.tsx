@@ -211,6 +211,10 @@ function ApkGoogleBridgeScreen({ mode, state }: { mode: string; state?: string }
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const isDesktopClient =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("client") === "desktop";
+
   const startGoogleBridge = async () => {
     try {
       setStatus("working");
@@ -221,9 +225,11 @@ function ApkGoogleBridgeScreen({ mode, state }: { mode: string; state?: string }
       );
       setBridgeResult(res);
       setStatus("ready");
-      setTimeout(() => {
-        window.location.href = res.deepLink;
-      }, 250);
+      if (!isDesktopClient) {
+        setTimeout(() => {
+          window.location.href = res.deepLink;
+        }, 250);
+      }
     } catch (err) {
       setStatus("error");
       setError(getAuthErrorMessage(err));
@@ -251,11 +257,17 @@ function ApkGoogleBridgeScreen({ mode, state }: { mode: string; state?: string }
         <div className="space-y-1.5">
           <h1 className="text-xl sm:text-2xl font-black text-white">
             {mode === "link"
-              ? "Vincular Google a StreamFlow APK"
-              : "Iniciar sesión en StreamFlow APK"}
+              ? isDesktopClient
+                ? "Vincular Google en StreamFlow Windows"
+                : "Vincular Google a StreamFlow"
+              : isDesktopClient
+              ? "Iniciar sesión en StreamFlow Windows"
+              : "Iniciar sesión en StreamFlow"}
           </h1>
           <p className="text-xs text-zinc-400 leading-relaxed">
-            Autoriza tu cuenta de Google en el navegador seguro y regresa automáticamente a la aplicación en tu celular, tablet o TV.
+            {isDesktopClient
+              ? "Autoriza tu cuenta de Google aquí, copia el código temporal SFB y pégalo dentro de Ajustes → Cuentas y Configuración en StreamFlow para Windows."
+              : "Autoriza tu cuenta de Google en el navegador seguro y regresa automáticamente a la aplicación en tu celular, tablet, TV o Windows."}
           </p>
         </div>
 
@@ -282,22 +294,28 @@ function ApkGoogleBridgeScreen({ mode, state }: { mode: string; state?: string }
                 Cuenta autorizada: {bridgeResult.email || "Google"}
               </p>
               <p className="text-[11px] text-zinc-400">
-                Si la app no se abrió sola, toca el botón o copia el código temporal (válido por {Math.round((bridgeResult.expiresInSeconds || 120) / 60)} min, de un solo uso).
+                {isDesktopClient
+                  ? `Copia el código de abajo y pégalo en StreamFlow para Windows (válido por ${Math.round((bridgeResult.expiresInSeconds || 120) / 60)} min, un solo uso).`
+                  : `Si la app no se abrió sola, toca el botón o copia el código temporal (válido por ${Math.round((bridgeResult.expiresInSeconds || 120) / 60)} min, de un solo uso).`}
               </p>
             </div>
 
-            <a
-              href={bridgeResult.deepLink}
-              className="w-full py-3 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center justify-center gap-2"
-            >
-              <ExternalLink className="w-4 h-4" />
-              <span>Abrir StreamFlow APK</span>
-            </a>
+            {!isDesktopClient && (
+              <a
+                href={bridgeResult.deepLink}
+                className="w-full py-3 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-black flex items-center justify-center gap-2"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Abrir StreamFlow APK</span>
+              </a>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-zinc-300">
-                  Código de sesión para Android / TV
+                  {isDesktopClient
+                    ? "Código temporal para Windows (SFB)"
+                    : "Código de sesión para Android / TV / Windows"}
                 </span>
                 <button
                   type="button"

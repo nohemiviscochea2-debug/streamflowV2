@@ -186,6 +186,9 @@ const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
   "https://www.streamflow.edgeone.dev",
   "https://localhost",
   "capacitor://localhost",
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ]);
@@ -193,10 +196,15 @@ const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
 function normalizeOriginString(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "capacitor:") {
+    if (
+      parsed.protocol !== "http:" &&
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "capacitor:" &&
+      parsed.protocol !== "tauri:"
+    ) {
       return null;
     }
-    return parsed.protocol === "capacitor:"
+    return parsed.protocol === "capacitor:" || parsed.protocol === "tauri:"
       ? `${parsed.protocol}//${parsed.host}`
       : parsed.origin;
   } catch {
@@ -1812,26 +1820,76 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
       const coverType: "movie" | "series" | "music" | "anime" =
         type === "music" ? "music" : category === "Anime" ? "anime" : type;
 
-      const coverCandidates = await runCoverQueries(posterKeyword, coverType).catch(() => []);
+      const [coverCandidates, animeDetails] = await Promise.all([
+        runCoverQueries(posterKeyword, coverType).catch(() => []),
+        category === "Anime"
+          ? fetchDeepAnimeDetails(posterKeyword || titleQuery).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      // Also merge Jikan HD candidate if found
+      const finalCovers = [...coverCandidates];
+      if (animeDetails?.posterUrl && !finalCovers.some((c) => c.url === animeDetails.posterUrl)) {
+        finalCovers.unshift({
+          url: animeDetails.posterUrl,
+          thumbnailUrl: animeDetails.posterUrl,
+          title: `${animeDetails.officialTitle || titleQuery} (Anime)`,
+          source: "Jikan",
+          year: animeDetails.year || "",
+          aspect: "portrait",
+        });
+      }
+      if (animeDetails?.landscapeUrl && !finalCovers.some((c) => c.url === animeDetails.landscapeUrl)) {
+        finalCovers.unshift({
+          url: animeDetails.landscapeUrl,
+          thumbnailUrl: animeDetails.landscapeUrl,
+          title: `${animeDetails.officialTitle || titleQuery} (16:9 HD)`,
+          source: "Jikan HD",
+          year: animeDetails.year || "",
+          aspect: "landscape",
+        });
+      }
+
+      const mergedTags = Array.from(
+        new Set([
+          ...(Array.isArray(parsed.tags)
+            ? parsed.tags.filter((t: unknown): t is string => typeof t === "string")
+            : []),
+          ...(animeDetails?.genres || []),
+        ])
+      ).slice(0, 10);
 
       res.json({
         success: true,
         source: isGrounded ? "gemini-grounded" : "gemini-helium",
         data: {
-          title: String(parsed.title || titleQuery).slice(0, 200),
-          description: String(parsed.description || "").slice(0, 3000),
+          title: String(parsed.title || animeDetails?.officialTitle || titleQuery).slice(0, 200),
+          description: String(parsed.description || animeDetails?.synopsis || "").slice(0, 3000),
           category,
           type,
           year:
             typeof parsed.year === "string" && /^\d{4}$/.test(parsed.year.trim())
               ? parsed.year.trim()
-              : "",
-          tags: Array.isArray(parsed.tags)
-            ? parsed.tags.filter((t: unknown): t is string => typeof t === "string").slice(0, 10)
-            : [category],
+              : animeDetails?.year || "",
+          tags: mergedTags.length > 0 ? mergedTags : [category],
           suggestedPosterKeyword: posterKeyword,
           sources,
-          coverCandidates,
+          coverCandidates: finalCovers.slice(0, 18),
+          animeDetails: animeDetails
+            ? {
+                studio: animeDetails.studio,
+                score: animeDetails.score,
+                status: animeDetails.status,
+                totalEpisodes: animeDetails.totalEpisodes,
+                source: animeDetails.source,
+                rating: animeDetails.rating,
+                japaneseTitle: animeDetails.japaneseTitle,
+                hasSequel: animeDetails.hasSequel,
+                sequelTitle: animeDetails.sequelTitle,
+                sequelMalId: animeDetails.sequelMalId,
+                sequels: animeDetails.sequels,
+              }
+            : undefined,
         },
       });
       return;
@@ -1840,10 +1898,43 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
     }
   }
 
+  // Even without Gemini key, still enrich real anime details from Jikan when possible
+  const fallbackMeta = generateSmartFallbackMetadata(titleQuery);
+  const directAnime = await fetchDeepAnimeDetails(titleQuery).catch(() => null);
+  if (directAnime) {
+    res.json({
+      success: true,
+      source: "fallback",
+      data: {
+        ...fallbackMeta,
+        title: directAnime.officialTitle || fallbackMeta.title,
+        description: directAnime.synopsis || fallbackMeta.description,
+        category: "Anime",
+        type: "series",
+        year: directAnime.year || fallbackMeta.year,
+        tags: directAnime.genres.length > 0 ? directAnime.genres : ["Anime"],
+        animeDetails: {
+          studio: directAnime.studio,
+          score: directAnime.score,
+          status: directAnime.status,
+          totalEpisodes: directAnime.totalEpisodes,
+          source: directAnime.source,
+          rating: directAnime.rating,
+          japaneseTitle: directAnime.japaneseTitle,
+          hasSequel: directAnime.hasSequel,
+          sequelTitle: directAnime.sequelTitle,
+          sequelMalId: directAnime.sequelMalId,
+          sequels: directAnime.sequels,
+        },
+      },
+    });
+    return;
+  }
+
   res.json({
     success: true,
     source: "fallback",
-    data: generateSmartFallbackMetadata(titleQuery),
+    data: fallbackMeta,
   });
 });
 
@@ -1959,6 +2050,631 @@ app.post(
     },
   });
 });
+
+// ---------------------------------------------------------------------------
+// Deep Anime Lookup + Sequel / Season 2 Detection (Jikan / MyAnimeList)
+// ---------------------------------------------------------------------------
+
+interface DeepAnimeDetails {
+  malId: number;
+  officialTitle: string;
+  japaneseTitle?: string;
+  synopsis: string;
+  year: string;
+  studio?: string;
+  score?: string;
+  status?: string;
+  totalEpisodes?: string;
+  source?: string;
+  rating?: string;
+  genres: string[];
+  posterUrl?: string;
+  landscapeUrl?: string;
+  hasSequel: boolean;
+  sequelTitle?: string;
+  sequelMalId?: number;
+  sequels: { title: string; year?: string; malId?: number; type?: string }[];
+}
+
+function translateAnimeStatus(raw?: string): string {
+  const s = String(raw || "").toLowerCase();
+  if (s.includes("currently airing")) return "En emisión";
+  if (s.includes("finished")) return "Finalizado";
+  if (s.includes("not yet aired")) return "Próximamente";
+  return raw ? String(raw) : "";
+}
+
+async function fetchDeepAnimeDetails(query: string): Promise<DeepAnimeDetails | null> {
+  const clean = cleanServerQuery(query);
+  if (!clean) return null;
+
+  try {
+    const searchRes = await fetch(
+      `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(clean)}&limit=5&sfw=true`,
+      { signal: AbortSignal.timeout(5500) }
+    );
+    if (!searchRes.ok) return null;
+    const json = (await searchRes.json()) as any;
+    const items: any[] = Array.isArray(json?.data) ? json.data : [];
+    const first = items[0];
+    if (!first?.mal_id) return null;
+
+    const sequels: { title: string; year?: string; malId?: number; type?: string }[] = [];
+
+    // Real relation lookup to detect official Season 2 / Sequels
+    try {
+      const relRes = await fetch(
+        `https://api.jikan.moe/v4/anime/${first.mal_id}/relations`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (relRes.ok) {
+        const relJson = (await relRes.json()) as any;
+        const relations: any[] = Array.isArray(relJson?.data) ? relJson.data : [];
+        for (const rel of relations) {
+          if (String(rel?.relation || "").toLowerCase() === "sequel") {
+            const entries: any[] = Array.isArray(rel?.entry) ? rel.entry : [];
+            for (const ent of entries) {
+              if (ent?.name) {
+                sequels.push({
+                  title: String(ent.name).slice(0, 160),
+                  malId: typeof ent.mal_id === "number" ? ent.mal_id : undefined,
+                  type: String(ent.type || "anime"),
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore relation lookup timeout
+    }
+
+    // Also inspect sibling search hits that explicitly mention Season 2 / 2nd Season
+    if (sequels.length === 0) {
+      const baseLower = String(first.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      for (const candidate of items.slice(1)) {
+        const candTitle = String(candidate?.title || "");
+        const candLower = candTitle.toLowerCase();
+        const isLikelyS2 =
+          /(2nd season|season 2|part 2|ii\b|2\b|temporada 2)/i.test(candTitle) &&
+          candLower.replace(/[^a-z0-9]+/g, "").includes(baseLower.slice(0, Math.min(8, baseLower.length)));
+        if (isLikelyS2 && candidate?.mal_id !== first.mal_id) {
+          sequels.push({
+            title: candTitle.slice(0, 160),
+            malId: typeof candidate.mal_id === "number" ? candidate.mal_id : undefined,
+            year: candidate.year ? String(candidate.year) : undefined,
+            type: String(candidate.type || "TV"),
+          });
+        }
+      }
+    }
+
+    const posterCandidate = first?.images?.jpg?.large_image_url || first?.images?.jpg?.image_url;
+    const landscapeCandidate =
+      first?.trailer?.images?.maximum_image_url || first?.trailer?.images?.large_image_url;
+
+    const genres = [
+      ...(Array.isArray(first.genres) ? first.genres.map((g: any) => String(g?.name || "")) : []),
+      ...(Array.isArray(first.themes) ? first.themes.map((g: any) => String(g?.name || "")) : []),
+    ]
+      .filter(Boolean)
+      .slice(0, 8);
+
+    return {
+      malId: Number(first.mal_id),
+      officialTitle: String(first.title || clean).slice(0, 180),
+      japaneseTitle: first.title_japanese ? String(first.title_japanese).slice(0, 140) : undefined,
+      synopsis: String(first.synopsis || "").replace(/\s*\[Written by MAL Rewrite\]\s*/gi, "").trim().slice(0, 1200),
+      year: first.year
+        ? String(first.year)
+        : first?.aired?.prop?.from?.year
+        ? String(first.aired.prop.from.year)
+        : "",
+      studio:
+        Array.isArray(first.studios) && first.studios[0]?.name
+          ? String(first.studios[0].name).slice(0, 80)
+          : undefined,
+      score: typeof first.score === "number" && first.score > 0 ? `${first.score.toFixed(1)} / 10` : undefined,
+      status: translateAnimeStatus(first.status) || undefined,
+      totalEpisodes:
+        typeof first.episodes === "number" && first.episodes > 0
+          ? `${first.episodes} episodios`
+          : undefined,
+      source: first.source ? String(first.source).slice(0, 60) : undefined,
+      rating: first.rating ? String(first.rating).slice(0, 40) : undefined,
+      genres,
+      posterUrl: isSafeExternalImageUrl(posterCandidate) ? posterCandidate : undefined,
+      landscapeUrl: isSafeExternalImageUrl(landscapeCandidate) ? landscapeCandidate : undefined,
+      hasSequel: sequels.length > 0,
+      sequelTitle: sequels[0]?.title,
+      sequelMalId: sequels[0]?.malId,
+      sequels: sequels.slice(0, 5),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// AI YouTube-Style Thumbnail Generator (Google Gemini + OpenAI ChatGPT + Real Catalogs)
+// ---------------------------------------------------------------------------
+
+async function fetchCatalogEpisodeContext(opts: {
+  title: string;
+  category: string;
+  type: "movie" | "series" | "music";
+  episodeNumber?: number;
+  episodeTitle?: string;
+}): Promise<{
+  officialTitle: string;
+  episodeTitle: string;
+  synopsis: string;
+  durationLabel: string;
+  year: string;
+  tags: string[];
+  candidates: CoverResultItem[];
+  sourceLabel: string;
+}> {
+  const { title, category, type, episodeNumber, episodeTitle } = opts;
+  const cleanTitle = cleanServerQuery(title);
+  const catLower = category.toLowerCase();
+  const isAnime = catLower.includes("anime");
+  const resolvedType: "movie" | "series" | "music" | "anime" =
+    type === "music" ? "music" : isAnime ? "anime" : type;
+
+  let officialTitle = title;
+  let resolvedEpTitle = episodeTitle || "";
+  let synopsis = "";
+  let durationLabel = "";
+  let year = "";
+  let tags: string[] = [];
+  let sourceLabel = "Catálogos públicos";
+  const extraCandidates: CoverResultItem[] = [];
+
+  // 1) Anime lookup via Jikan (MyAnimeList) including real episode info
+  if (isAnime && cleanTitle) {
+    try {
+      const animeRes = await fetch(
+        `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(cleanTitle)}&limit=3`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (animeRes.ok) {
+        const animeJson = (await animeRes.json()) as any;
+        const first = animeJson?.data?.[0];
+        if (first?.mal_id) {
+          officialTitle = String(first.title || officialTitle);
+          synopsis = String(first.synopsis || "").slice(0, 600);
+          year = first.year ? String(first.year) : "";
+          tags = Array.isArray(first.genres)
+            ? first.genres.map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 6)
+            : [];
+          sourceLabel = "Jikan / MyAnimeList";
+          const img = first?.images?.jpg?.large_image_url || first?.images?.jpg?.image_url;
+          if (isSafeExternalImageUrl(img)) {
+            extraCandidates.push({
+              url: img,
+              thumbnailUrl: first?.images?.jpg?.image_url || img,
+              title: `${officialTitle} (Anime)`,
+              source: "Jikan",
+              year,
+              aspect: "portrait",
+            });
+          }
+          const trailerThumb = first?.trailer?.images?.maximum_image_url || first?.trailer?.images?.large_image_url;
+          if (isSafeExternalImageUrl(trailerThumb)) {
+            extraCandidates.unshift({
+              url: trailerThumb,
+              thumbnailUrl: trailerThumb,
+              title: `${officialTitle} (16:9 HD)`,
+              source: "Jikan HD",
+              year,
+              aspect: "landscape",
+            });
+          }
+          if (episodeNumber && episodeNumber > 0) {
+            const epRes = await fetch(
+              `https://api.jikan.moe/v4/anime/${first.mal_id}/episodes/${episodeNumber}`,
+              { signal: AbortSignal.timeout(4500) }
+            ).catch(() => null);
+            if (epRes && epRes.ok) {
+              const epJson = (await epRes.json()) as any;
+              const ep = epJson?.data;
+              if (ep) {
+                resolvedEpTitle = resolvedEpTitle || String(ep.title || ep.title_romanji || "");
+                if (ep.synopsis) synopsis = String(ep.synopsis).slice(0, 600);
+                if (typeof ep.duration === "number" && ep.duration > 0) {
+                  const mins = Math.round(ep.duration / 60);
+                  durationLabel = `${mins}:00`;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  // 2) Series lookup via TVMaze including real episode still image & summary
+  if (type === "series" && !isAnime && cleanTitle) {
+    try {
+      const showRes = await fetch(
+        `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(cleanTitle)}&embed=episodes`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (showRes.ok) {
+        const show = (await showRes.json()) as any;
+        if (show?.name) {
+          officialTitle = String(show.name);
+          year = show.premiered ? String(show.premiered).slice(0, 4) : "";
+          tags = Array.isArray(show.genres) ? show.genres.slice(0, 6).map(String) : [];
+          synopsis = String(show.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
+          sourceLabel = "TVMaze";
+          const showImg = show?.image?.original || show?.image?.medium;
+          if (isSafeExternalImageUrl(showImg)) {
+            extraCandidates.push({
+              url: showImg.replace(/^http:/, "https:"),
+              thumbnailUrl: (show?.image?.medium || showImg).replace(/^http:/, "https:"),
+              title: officialTitle,
+              source: "TVMaze",
+              year,
+              aspect: "portrait",
+            });
+          }
+          if (episodeNumber && Array.isArray(show?._embedded?.episodes)) {
+            const matchedEp =
+              show._embedded.episodes[episodeNumber - 1] ||
+              show._embedded.episodes.find((e: any) => e?.number === episodeNumber);
+            if (matchedEp) {
+              resolvedEpTitle = resolvedEpTitle || String(matchedEp.name || "");
+              if (matchedEp.summary) {
+                synopsis = String(matchedEp.summary).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
+              }
+              if (typeof matchedEp.runtime === "number" && matchedEp.runtime > 0) {
+                durationLabel = `${matchedEp.runtime}:00`;
+              }
+              const epImg = matchedEp?.image?.original || matchedEp?.image?.medium;
+              if (isSafeExternalImageUrl(epImg)) {
+                extraCandidates.unshift({
+                  url: epImg.replace(/^http:/, "https:"),
+                  thumbnailUrl: (matchedEp?.image?.medium || epImg).replace(/^http:/, "https:"),
+                  title: `${officialTitle} · Cap. ${episodeNumber}`,
+                  source: "TVMaze HD",
+                  year,
+                  aspect: "landscape",
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  // 3) Always merge general cover search candidates
+  const general = await runCoverQueries(cleanTitle || title, resolvedType).catch(() => []);
+  const seen = new Set<string>();
+  const candidates: CoverResultItem[] = [];
+  for (const item of [...extraCandidates, ...general]) {
+    if (!item?.url || seen.has(item.url)) continue;
+    seen.add(item.url);
+    candidates.push(item);
+    if (candidates.length >= 12) break;
+  }
+
+  return {
+    officialTitle,
+    episodeTitle: resolvedEpTitle,
+    synopsis,
+    durationLabel,
+    year,
+    tags,
+    candidates,
+    sourceLabel,
+  };
+}
+
+app.get("/api/ai/thumbnail/status", requireFirebaseAuth, (_req: AuthedRequest, res: Response) => {
+  const openaiKey = (process.env.OPENAI_API_KEY || "").trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
+  res.json({
+    googleGeminiReady: geminiKey.length > 0,
+    openaiReady: openaiKey.length > 0,
+  });
+});
+
+app.get("/api/media/proxy-thumb", async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!applyRateLimit(res, `proxy_thumb:${ip}`, 40, 60_000, req)) return;
+
+  const rawUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+  if (!isSafeExternalImageUrl(rawUrl)) {
+    res.status(400).json({ error: "URL de imagen no válida o no permitida." });
+    return;
+  }
+
+  try {
+    const { response } = await safeFetchWithRedirects(rawUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": "StreamFlow-ThumbnailStudio/1.0",
+        Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!response.ok) {
+      res.status(502).json({ error: "No se pudo descargar la imagen remota." });
+      return;
+    }
+
+    const contentType = (response.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+    if (!contentType.startsWith("image/") || contentType.includes("svg")) {
+      res.status(415).json({ error: "El recurso no es una imagen rasterizada segura." });
+      return;
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+      res.status(413).json({ error: "La imagen excede el tamaño máximo permitido (5 MB)." });
+      return;
+    }
+
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(Buffer.from(arrayBuffer));
+  } catch {
+    res.status(502).json({ error: "Error al obtener la imagen de catálogo." });
+  }
+});
+
+app.post(
+  "/api/ai/thumbnail",
+  requireFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const uid = req.firebaseUser?.uid || getClientIp(req);
+    if (!applyRateLimit(res, `ai_thumb:${uid}`, 12, 60_000, req)) return;
+
+    const body = req.body || {};
+    const title = String(body.title || "").trim().slice(0, 180);
+    if (!title) {
+      res.status(400).json({ error: "El título es obligatorio para generar la miniatura." });
+      return;
+    }
+
+    const category = String(body.category || "Movies").trim().slice(0, 60);
+    const type: "movie" | "series" | "music" =
+      body.type === "music" ? "music" : body.type === "series" ? "series" : "movie";
+    const episodeNumberRaw = Number(body.episodeNumber);
+    const episodeNumber =
+      Number.isFinite(episodeNumberRaw) && episodeNumberRaw > 0
+        ? Math.min(9999, Math.floor(episodeNumberRaw))
+        : undefined;
+    const episodeTitleInput = String(body.episodeTitle || "").trim().slice(0, 160);
+    const yearInput = String(body.year || "").trim().slice(0, 10);
+    const descInput = String(body.description || "").trim().slice(0, 1000);
+    const style = String(body.style || "cinematic").trim().slice(0, 40);
+    const provider: "auto" | "google" | "openai" =
+      body.provider === "openai" ? "openai" : body.provider === "google" ? "google" : "auto";
+
+    const openaiKey = (process.env.OPENAI_API_KEY || "").trim();
+    const geminiAi = getSharedGeminiClient();
+
+    // Step 1: Real catalog enrichment (Anime Jikan, Series TVMaze, general covers)
+    const catalogCtx = await fetchCatalogEpisodeContext({
+      title,
+      category,
+      type,
+      episodeNumber,
+      episodeTitle: episodeTitleInput,
+    });
+
+    const finalTitle = catalogCtx.officialTitle || title;
+    const finalEpTitle = episodeTitleInput || catalogCtx.episodeTitle || (episodeNumber ? `Capítulo ${episodeNumber}` : "");
+    const finalSynopsis = descInput || catalogCtx.synopsis || "";
+    const finalYear = yearInput || catalogCtx.year || "";
+
+    // Default YouTube art direction fallback
+    let design: {
+      headline: string;
+      subtitle: string;
+      badge: string;
+      accentHex: string;
+      secondaryHex: string;
+      scenePrompt: string;
+    } = {
+      headline: (episodeNumber && finalEpTitle
+        ? finalEpTitle
+        : finalTitle
+      ).slice(0, 36).toUpperCase(),
+      subtitle: episodeNumber ? `${finalTitle} · Cap. ${episodeNumber}` : `${category}${finalYear ? ` · ${finalYear}` : ""}`,
+      badge: episodeNumber ? `CAP. ${episodeNumber}` : type === "series" ? "SERIE HD" : category.toUpperCase().slice(0, 12),
+      accentHex: style === "anime" ? "#ef4444" : style === "cyber" ? "#22d3ee" : style === "thriller" ? "#f59e0b" : "#ef4444",
+      secondaryHex: style === "cyber" ? "#a855f7" : style === "minimal" ? "#e4e4e7" : "#f97316",
+      scenePrompt: `Epic YouTube 16:9 widescreen thumbnail artwork for "${finalTitle}"${episodeNumber ? ` episode ${episodeNumber} "${finalEpTitle}"` : ""}, category ${category}, style ${style}, dramatic rim lighting, ultra crisp cinematic composition, high contrast, no text, no watermarks, no logos. ${finalSynopsis.slice(0, 260)}`,
+    };
+
+    const providersUsed: string[] = [];
+
+    // Step 2: Google Gemini (gemini-helium — default model, no paid image key required) for art direction + catalog polish
+    if (geminiAi && (provider === "google" || provider === "auto")) {
+      try {
+        const gRes = await geminiAi.interactions.create({
+          model: "gemini-helium",
+          system_instruction:
+            "Eres director de arte experto en miniaturas virales estilo YouTube (16:9) para cine, anime, series y doramas. Responde SOLO con JSON válido en español. No inventes spoilers falsos.",
+          input: `Diseña el concepto visual para la miniatura 16:9 de:
+Título: ${finalTitle}
+Categoría: ${category}
+Año: ${finalYear || "N/A"}
+${episodeNumber ? `Capítulo: #${episodeNumber} — ${finalEpTitle}` : "Formato: Película / Portada principal"}
+Sinopsis real: ${finalSynopsis || "Producción destacada del catálogo"}
+Estilo elegido: ${style}
+
+Devuelve exactamente:
+{
+  "headline": "titular muy impactante de 2 a 5 palabras en MAYÚSCULAS",
+  "subtitle": "subtítulo breve de máximo 45 caracteres",
+  "badge": "insignia corta (ej. CAP. 12, ESTRENO, 4K, FINAL)",
+  "accentHex": "color hex vibrante acorde al tono",
+  "secondaryHex": "color hex secundario complementario",
+  "scenePrompt": "detailed English visual prompt for an image generator describing lighting, atmosphere, subject silhouette/action, NO text, NO letters, NO logos, 16:9 YouTube thumbnail framing"
+}`,
+          store: false,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                headline: { type: "string" },
+                subtitle: { type: "string" },
+                badge: { type: "string" },
+                accentHex: { type: "string" },
+                secondaryHex: { type: "string" },
+                scenePrompt: { type: "string" },
+              },
+              required: ["headline", "subtitle", "badge", "accentHex", "secondaryHex", "scenePrompt"],
+            },
+          },
+        });
+        const parsed = extractJsonObject(gRes.output_text || "");
+        if (parsed) {
+          design = {
+            headline: String(parsed.headline || design.headline).slice(0, 48).toUpperCase(),
+            subtitle: String(parsed.subtitle || design.subtitle).slice(0, 64),
+            badge: String(parsed.badge || design.badge).slice(0, 18).toUpperCase(),
+            accentHex: /^#[0-9a-fA-F]{6}$/.test(String(parsed.accentHex || ""))
+              ? String(parsed.accentHex)
+              : design.accentHex,
+            secondaryHex: /^#[0-9a-fA-F]{6}$/.test(String(parsed.secondaryHex || ""))
+              ? String(parsed.secondaryHex)
+              : design.secondaryHex,
+            scenePrompt: String(parsed.scenePrompt || design.scenePrompt).slice(0, 900),
+          };
+          providersUsed.push("Google Gemini");
+        }
+      } catch (err: any) {
+        console.warn("[StreamFlow] Gemini thumbnail art direction fallback:", err?.message);
+      }
+    }
+
+    // Step 3: Optional OpenAI (ChatGPT) API — real prompt refinement + image generation when OPENAI_API_KEY is configured
+    let generatedImageDataUrl: string | null = null;
+    let openaiError: string | null = null;
+
+    if (openaiKey && (provider === "openai" || provider === "auto")) {
+      // Optionally refine prompt with gpt-4o-mini when user explicitly picked OpenAI
+      if (provider === "openai") {
+        try {
+          const chatRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${openaiKey}`,
+            },
+            body: JSON.stringify({
+              model: "gpt-4o-mini",
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "You are a YouTube thumbnail art director. Return strict JSON with headline (Spanish, 2-5 words UPPERCASE), subtitle (Spanish, <=45 chars), badge (Spanish, <=14 chars UPPERCASE), accentHex, secondaryHex, scenePrompt (English, ultra-detailed widescreen 16:9 image prompt, zero text/letters/watermarks).",
+                },
+                {
+                  role: "user",
+                  content: `Title: ${finalTitle}. Category: ${category}. Episode: ${episodeNumber ? `#${episodeNumber} ${finalEpTitle}` : "Main cover"}. Style: ${style}. Synopsis: ${finalSynopsis.slice(0, 400)}`,
+                },
+              ],
+              response_format: { type: "json_object" },
+              max_tokens: 350,
+            }),
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (chatRes.ok) {
+            const chatJson = (await chatRes.json()) as any;
+            const rawContent = chatJson?.choices?.[0]?.message?.content || "";
+            const parsed = extractJsonObject(rawContent);
+            if (parsed) {
+              design = {
+                headline: String(parsed.headline || design.headline).slice(0, 48).toUpperCase(),
+                subtitle: String(parsed.subtitle || design.subtitle).slice(0, 64),
+                badge: String(parsed.badge || design.badge).slice(0, 18).toUpperCase(),
+                accentHex: /^#[0-9a-fA-F]{6}$/.test(String(parsed.accentHex || ""))
+                  ? String(parsed.accentHex)
+                  : design.accentHex,
+                secondaryHex: /^#[0-9a-fA-F]{6}$/.test(String(parsed.secondaryHex || ""))
+                  ? String(parsed.secondaryHex)
+                  : design.secondaryHex,
+                scenePrompt: String(parsed.scenePrompt || design.scenePrompt).slice(0, 900),
+              };
+              providersUsed.push("ChatGPT (gpt-4o-mini)");
+            }
+          }
+        } catch {
+          // continue to image generation with current scenePrompt
+        }
+      }
+
+      // Generate real 16:9 high-quality artwork via OpenAI Images API
+      try {
+        const imgRes = await fetch("https://api.openai.com/v1/images/generations", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openaiKey}`,
+          },
+          body: JSON.stringify({
+            model: "gpt-image-1",
+            prompt: design.scenePrompt,
+            size: "1536x1024",
+            quality: "medium",
+          }),
+          signal: AbortSignal.timeout(45_000),
+        });
+
+        if (imgRes.ok) {
+          const imgJson = (await imgRes.json()) as any;
+          const b64 = imgJson?.data?.[0]?.b64_json;
+          if (typeof b64 === "string" && b64.length > 0) {
+            generatedImageDataUrl = `data:image/png;base64,${b64}`;
+            providersUsed.push("OpenAI gpt-image-1");
+          }
+        } else {
+          const errData = (await imgRes.json().catch(() => ({}))) as any;
+          openaiError = errData?.error?.message || `OpenAI respondió HTTP ${imgRes.status}`;
+        }
+      } catch (err: any) {
+        openaiError = err?.message || "No se pudo conectar con la API de OpenAI.";
+      }
+    }
+
+    res.json({
+      success: true,
+      providersUsed: providersUsed.length > 0 ? providersUsed : [catalogCtx.sourceLabel],
+      openaiConfigured: openaiKey.length > 0,
+      geminiConfigured: Boolean(geminiAi),
+      openaiError,
+      generatedImageDataUrl,
+      design,
+      catalogInfo: {
+        officialTitle: finalTitle,
+        episodeTitle: finalEpTitle,
+        synopsis: finalSynopsis,
+        durationLabel: catalogCtx.durationLabel,
+        year: finalYear,
+        tags: catalogCtx.tags,
+        sourceLabel: catalogCtx.sourceLabel,
+        candidates: catalogCtx.candidates,
+      },
+    });
+  }
+);
 
 // StreamFlow 2.0: Personalized Gemini Discovery + Per-Item Explanations (server-only key)
 app.post(

@@ -55,9 +55,13 @@ import {
   isAdultContentItem,
   toggleAdultBlurCovers,
 } from "@/src/lib/adultAccess";
-import { isNativePlatform } from "@/src/lib/apiConfig";
-import { ContentItem, NotificationPrefs } from "@/src/types";
+import { isNativePlatform, isTauriDesktop } from "@/src/lib/apiConfig";
+import { SUPPORTED_LANGUAGES, useAppLanguage } from "@/src/lib/i18n";
+import { ContentItem, NotificationPrefs, SUPPORTED_COUNTRIES } from "@/src/types";
 import { parseImageUrl, cn } from "@/src/lib/utils";
+import ProfileAvatarBadge from "./ProfileAvatarBadge";
+import { PWAInstallButton } from "./PWAInstallButton";
+import type { HubTabId } from "./StreamFlow2HubModal";
 import { toggleMyList, clearMyList } from "@/src/lib/myList";
 import * as notificationsLib from "@/src/lib/notifications";
 import {
@@ -112,6 +116,15 @@ import {
   Smartphone,
   Palette,
   MousePointer2,
+  Globe,
+  Languages,
+  LayoutGrid,
+  History,
+  Tv2,
+  Download,
+  Keyboard,
+  Monitor,
+  ExternalLink,
 } from "lucide-react";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
@@ -134,6 +147,12 @@ interface AccountModalProps {
   onOpenContent: (item: ContentItem) => void;
   onOpenLegal: (tab: LegalTab) => void;
   onRequestAdultUnlock?: () => void;
+  selectedCountryFilter?: string;
+  onChangeCountryFilter?: (code: string) => void;
+  onOpenHub?: (tab?: HubTabId) => void;
+  onOpenShortcuts?: () => void;
+  activeProfileName?: string;
+  activeProfileAvatar?: string;
 }
 
 export default function AccountModal({
@@ -147,9 +166,16 @@ export default function AccountModal({
   onOpenContent,
   onOpenLegal,
   onRequestAdultUnlock,
+  selectedCountryFilter = "ALL",
+  onChangeCountryFilter,
+  onOpenHub,
+  onOpenShortcuts,
+  activeProfileName = "Principal",
+  activeProfileAvatar = "",
 }: AccountModalProps) {
   const navigate = useNavigate();
   const { dataSaver, toggleDataSaver } = useNetworkQuality();
+  const { language, setLanguage } = useAppLanguage();
   const [activeSection, setActiveSection] = useState<AccountSection>(initialSection);
 
   // Profile state
@@ -172,6 +198,8 @@ export default function AccountModal({
   const [authName, setAuthName] = useState("");
   const [showApkCodeBox, setShowApkCodeBox] = useState(false);
   const [apkAuthCode, setApkAuthCode] = useState("");
+  const [lastBridgeUrl, setLastBridgeUrl] = useState("");
+  const [bridgeLinkCopied, setBridgeLinkCopied] = useState(false);
   const [googleLinkStatus, setGoogleLinkStatus] = useState<{
     type: "success" | "error";
     text: string;
@@ -481,9 +509,11 @@ export default function AccountModal({
     try {
       setIsLoggingIn(true);
       setLoginError(null);
-      const res = await signInOrLinkWithGoogleSmart("signin", () => {
+      const res = await signInOrLinkWithGoogleSmart("signin", (bridgeUrl) => {
+        if (bridgeUrl) setLastBridgeUrl(bridgeUrl);
         setShowApkCodeBox(true);
       });
+      if (res.bridgeUrl) setLastBridgeUrl(res.bridgeUrl);
       if (res.status === "awaiting_browser") {
         setShowApkCodeBox(true);
       }
@@ -499,9 +529,11 @@ export default function AccountModal({
     try {
       setIsLoggingIn(true);
       setGoogleLinkStatus(null);
-      const res = await signInOrLinkWithGoogleSmart("link", () => {
+      const res = await signInOrLinkWithGoogleSmart("link", (bridgeUrl) => {
+        if (bridgeUrl) setLastBridgeUrl(bridgeUrl);
         setShowApkCodeBox(true);
       });
+      if (res.bridgeUrl) setLastBridgeUrl(res.bridgeUrl);
       if (res.status === "signed_in") {
         setGoogleLinkStatus({
           type: "success",
@@ -525,10 +557,12 @@ export default function AccountModal({
       setLoginError(null);
       setGoogleLinkStatus(null);
       const tokens = await exchangeApkBridgeCode(apkAuthCode);
-      await applyGoogleTokensToSession(tokens, user ? "link" : "signin");
+      const targetMode = tokens.mode || (user ? "link" : "signin");
+      await applyGoogleTokensToSession(tokens, targetMode);
       setApkAuthCode("");
+      setLastBridgeUrl("");
       setShowApkCodeBox(false);
-      if (user) {
+      if (user || targetMode === "link") {
         setGoogleLinkStatus({
           type: "success",
           text: "Cuenta de Google vinculada con éxito.",
@@ -540,6 +574,17 @@ export default function AccountModal({
       else setLoginError(msg);
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleCopyBridgeUrl = async () => {
+    if (!lastBridgeUrl) return;
+    try {
+      await navigator.clipboard.writeText(lastBridgeUrl);
+      setBridgeLinkCopied(true);
+      setTimeout(() => setBridgeLinkCopied(false), 2000);
+    } catch {
+      // ignore
     }
   };
 
@@ -776,7 +821,7 @@ export default function AccountModal({
   }[] = [
     {
       id: "overview",
-      label: "Mi Cuenta",
+      label: "Cuenta y Principal",
       icon: <UserIcon className="w-4 h-4" />,
     },
     {
@@ -822,7 +867,7 @@ export default function AccountModal({
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="Cuenta"
+            aria-label="Cuentas y Configuración"
             className="w-full sm:w-[96vw] max-w-6xl h-[93dvh] sm:h-[90vh] max-h-[860px] bg-[#070709] border-t sm:border border-white/15 rounded-t-3xl sm:rounded-3xl shadow-[0_32px_90px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col"
           >
             {/* Large Window Top Bar */}
@@ -837,26 +882,35 @@ export default function AccountModal({
                   />
                 ) : (
                   <div className="w-10 h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white font-black text-base shrink-0">
-                    {user ? displayName.charAt(0).toUpperCase() : <UserIcon className="w-5 h-5" />}
+                    {user ? displayName.charAt(0).toUpperCase() : <Settings className="w-5 h-5" />}
                   </div>
                 )}
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h2 className="text-lg sm:text-2xl font-black tracking-tight text-white">
-                      Cuenta
+                      Cuentas y Configuración
                     </h2>
                     {isNativePlatform() && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-zinc-200">
-                        <Smartphone className="w-2.5 h-2.5" />
-                        APK
+                        {isTauriDesktop() ? (
+                          <>
+                            <Monitor className="w-2.5 h-2.5" />
+                            Windows
+                          </>
+                        ) : (
+                          <>
+                            <Smartphone className="w-2.5 h-2.5" />
+                            APK
+                          </>
+                        )}
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-zinc-400 truncate">
                     {user
                       ? `${displayName} · ${user.email || "Sesión activa"}`
-                      : "Administra tu perfil, favoritos, notificaciones y seguridad"}
+                      : "Administra tu perfil, país, idioma, cuentas y seguridad"}
                   </p>
                 </div>
               </div>
@@ -865,8 +919,8 @@ export default function AccountModal({
                 type="button"
                 onClick={onClose}
                 className="w-10 h-10 rounded-full bg-white/8 hover:bg-white/16 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                title="Cerrar Cuenta (Esc)"
-                aria-label="Cerrar Cuenta"
+                title="Cerrar (Esc)"
+                aria-label="Cerrar Cuentas y Configuración"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -943,16 +997,235 @@ export default function AccountModal({
 
               {/* Main Section Viewport */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-8 pb-safe space-y-6 sm:space-y-8 custom-scrollbar bg-[#050507]">
-                {/* SECTION 1: MI CUENTA */}
+                {/* SECTION 1: CUENTA Y PRINCIPAL */}
                 {activeSection === "overview" && (
-                  <div className="space-y-8 max-w-4xl">
+                  <div className="space-y-6 max-w-4xl">
                     <div className="space-y-1">
                       <h3 className="text-xl sm:text-2xl font-black text-white">
                         Información de la Cuenta
                       </h3>
                       <p className="text-sm text-zinc-400">
-                        Consulta tu correo asociado, tu identificador único y personaliza tu perfil y tema de color.
+                        Personaliza tu perfil, país, idioma, tema y cuentas vinculadas.
                       </p>
+                    </div>
+
+                    {/* 1. PRINCIPAL Y PERFILES (Centro StreamFlow) */}
+                    {onOpenHub && (
+                      <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <ProfileAvatarBadge
+                              avatar={activeProfileAvatar}
+                              name={activeProfileName}
+                              size="md"
+                              active
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-sm sm:text-base font-black text-white truncate">
+                                  Principal y Perfiles
+                                </h4>
+                                <span className="text-[11px] font-bold text-zinc-300 bg-white/8 border border-white/12 px-2 py-0.5 rounded-lg truncate max-w-[140px]">
+                                  {activeProfileName}
+                                </span>
+                              </div>
+                              <p className="text-xs text-zinc-400">
+                                Cambia entre perfiles, revisa tu historial, Watch Party o descargas sin conexión.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenHub("profiles");
+                            }}
+                            className="inline-flex items-center justify-center gap-2 accent-btn px-4 py-2.5 rounded-xl text-xs font-black cursor-pointer shrink-0 min-h-[42px]"
+                          >
+                            <LayoutGrid className="w-4 h-4" />
+                            <span>Centro StreamFlow</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/8">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenHub("history");
+                            }}
+                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-black hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 hover:text-white transition-colors cursor-pointer min-h-[42px]"
+                          >
+                            <History className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Historial</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenHub("watchparty");
+                            }}
+                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-black hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 hover:text-white transition-colors cursor-pointer min-h-[42px]"
+                          >
+                            <Tv2 className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Watch Party</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenHub("offline");
+                            }}
+                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-black hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 hover:text-white transition-colors cursor-pointer min-h-[42px]"
+                          >
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Sin conexión</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 2. PAÍS DE DISPONIBILIDAD (ubicado debajo de Principal) */}
+                    {onChangeCountryFilter && (
+                      <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-xl accent-soft border flex items-center justify-center shrink-0">
+                            <Globe className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h4 className="text-sm sm:text-base font-black text-white">
+                              País de disponibilidad
+                            </h4>
+                            <p className="text-xs text-zinc-400">
+                              Filtra el catálogo según los títulos disponibles en tu región.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onChangeCountryFilter("ALL")}
+                            className={cn(
+                              "flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer min-h-[42px]",
+                              selectedCountryFilter === "ALL"
+                                ? "accent-bg accent-fg border-transparent"
+                                : "bg-black border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
+                            )}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <Globe className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Todos los países</span>
+                            </span>
+                            {selectedCountryFilter === "ALL" && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+
+                          {SUPPORTED_COUNTRIES.map((cty) => {
+                            const active = selectedCountryFilter === cty.code;
+                            return (
+                              <button
+                                key={cty.code}
+                                type="button"
+                                onClick={() => onChangeCountryFilter(cty.code)}
+                                className={cn(
+                                  "flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer min-h-[42px]",
+                                  active
+                                    ? "accent-bg accent-fg border-transparent"
+                                    : "bg-black border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
+                                )}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[10px] font-mono uppercase opacity-75 shrink-0">
+                                    {cty.code}
+                                  </span>
+                                  <span className="truncate">{cty.name}</span>
+                                </span>
+                                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. IDIOMA DE LA PÁGINA (Traductor integrado propio) */}
+                    <div
+                      className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-4"
+                      data-no-translate="true"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-xl accent-soft border flex items-center justify-center shrink-0">
+                          <Languages className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm sm:text-base font-black text-white">
+                              Idioma de la página
+                            </h4>
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-zinc-200">
+                              Nueva
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400">
+                            Traductor integrado de StreamFlow. Cambia el idioma de toda la interfaz al instante sin servicios externos.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                        {SUPPORTED_LANGUAGES.map((opt) => {
+                          const active = language === opt.code;
+                          return (
+                            <button
+                              key={opt.code}
+                              type="button"
+                              onClick={() => setLanguage(opt.code)}
+                              className={cn(
+                                "flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer min-h-[42px]",
+                                active
+                                  ? "accent-bg accent-fg border-transparent"
+                                  : "bg-black border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
+                              )}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-[10px] font-mono uppercase opacity-75 shrink-0">
+                                  {opt.label}
+                                </span>
+                                <span className="truncate">{opt.nativeName}</span>
+                              </span>
+                              {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 4. ACCESOS RÁPIDOS (Atajos e Instalar App) */}
+                    <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <h4 className="text-sm sm:text-base font-black text-white">
+                          Accesos rápidos
+                        </h4>
+                        <p className="text-xs text-zinc-400">
+                          Consulta los atajos de teclado o instala la aplicación en tu dispositivo.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onOpenShortcuts && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenShortcuts();
+                            }}
+                            className="inline-flex items-center gap-2 px-3.5 h-10 rounded-xl bg-black hover:bg-white/10 border border-white/15 text-xs font-bold text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                          >
+                            <Keyboard className="w-4 h-4" />
+                            <span>Atajos de teclado</span>
+                          </button>
+                        )}
+                        <PWAInstallButton />
+                      </div>
                     </div>
 
                     {/* Theme / Color Palette Switcher (synced to account in cloud) */}
@@ -1098,7 +1371,7 @@ export default function AccountModal({
                               onClick={() => setShowApkCodeBox((v) => !v)}
                               className="px-4 py-3 rounded-xl bg-white/8 hover:bg-white/14 border border-white/15 text-xs font-bold text-zinc-200 cursor-pointer min-h-[44px]"
                             >
-                              {showApkCodeBox ? "Ocultar código TV" : "Tengo código de sesión (TV)"}
+                              {showApkCodeBox ? "Ocultar código SFB" : "Tengo código SFB (Windows / TV)"}
                             </button>
                           )}
                         </div>
@@ -1108,15 +1381,27 @@ export default function AccountModal({
                             onSubmit={handleApplyApkAuthCode}
                             className="p-4 rounded-2xl bg-black border border-white/15 space-y-3"
                           >
-                            <p className="text-xs text-zinc-300">
-                              Si iniciaste sesión con Google en el navegador externo y no regresó solo a la app, pega aquí el código que aparece en pantalla:
+                            <p className="text-xs text-zinc-300 leading-relaxed">
+                              Autoriza tu cuenta de Google en el navegador externo, copia el código temporal <span className="font-mono text-white">SFB-...</span> y pégalo aquí:
                             </p>
+                            {lastBridgeUrl && (
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                                <button
+                                  type="button"
+                                  onClick={handleCopyBridgeUrl}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-zinc-200 font-bold cursor-pointer"
+                                >
+                                  {bridgeLinkCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <ExternalLink className="w-3 h-3" />}
+                                  <span>{bridgeLinkCopied ? "Enlace copiado" : "Copiar enlace si no se abrió el navegador"}</span>
+                                </button>
+                              </div>
+                            )}
                             <div className="flex flex-col sm:flex-row gap-2">
                               <input
                                 type="text"
                                 value={apkAuthCode}
                                 onChange={(e) => setApkAuthCode(e.target.value)}
-                                placeholder="Pega aquí el código AC1:..."
+                                placeholder="Pega aquí el código SFB-..."
                                 className="flex-1 bg-[#0c0c0f] border border-white/18 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-white/50"
                               />
                               <button
@@ -1995,15 +2280,25 @@ export default function AccountModal({
                               onSubmit={handleApplyApkAuthCode}
                               className="p-4 rounded-xl bg-black border border-white/15 space-y-2.5"
                             >
-                              <p className="text-xs text-zinc-300">
-                                Pega aquí el código generado en el navegador si usas Android TV o no regresó automático:
+                              <p className="text-xs text-zinc-300 leading-relaxed">
+                                Pega aquí el código temporal <span className="font-mono text-white">SFB-...</span> generado en el navegador para completar la vinculación en Windows, Android o TV:
                               </p>
+                              {lastBridgeUrl && (
+                                <button
+                                  type="button"
+                                  onClick={handleCopyBridgeUrl}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-zinc-200 text-[11px] font-bold cursor-pointer"
+                                >
+                                  {bridgeLinkCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <ExternalLink className="w-3 h-3" />}
+                                  <span>{bridgeLinkCopied ? "Enlace copiado" : "Copiar enlace del navegador"}</span>
+                                </button>
+                              )}
                               <div className="flex flex-col sm:flex-row gap-2">
                                 <input
                                   type="text"
                                   value={apkAuthCode}
                                   onChange={(e) => setApkAuthCode(e.target.value)}
-                                  placeholder="Código AC1:..."
+                                  placeholder="Código SFB-..."
                                   className="flex-1 bg-[#0c0c0f] border border-white/18 rounded-xl px-3.5 py-2 text-xs font-mono text-white outline-none"
                                 />
                                 <button

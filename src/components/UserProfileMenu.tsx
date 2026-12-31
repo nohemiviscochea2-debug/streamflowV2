@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { User } from "firebase/auth";
-import { User as UserIcon } from "lucide-react";
+import { Settings } from "lucide-react";
 import { cn } from "@/src/lib/utils";
 
 interface UserProfileMenuProps {
@@ -12,12 +12,12 @@ export default function UserProfileMenu({
   user,
   onOpenAccount,
 }: UserProfileMenuProps) {
-  const [displayName, setDisplayName] = useState(user?.displayName || "Cuenta");
+  const [displayName, setDisplayName] = useState(user?.displayName || "Ajustes");
   const [photoURL, setPhotoURL] = useState(user?.photoURL || "");
 
   useEffect(() => {
     if (!user) {
-      setDisplayName("Cuenta");
+      setDisplayName("Ajustes");
       setPhotoURL("");
       return;
     }
@@ -63,32 +63,25 @@ export default function UserProfileMenu({
     <button
       type="button"
       onClick={onOpenAccount}
-      aria-label="Abrir Cuenta y Perfil"
-      title="Cuenta y Perfil"
+      aria-label="Abrir Cuentas y Configuración"
+      title="Cuentas y Configuración"
       className={cn(
-        "flex items-center gap-2 py-1.5 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer border shrink-0",
+        "flex items-center gap-2 h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer border shrink-0",
         "bg-[#0d0d10] hover:bg-white/10 text-white border-white/15 hover:border-white/35"
       )}
     >
-      {user ? (
-        photoURL ? (
-          <img
-            src={photoURL}
-            alt={displayName}
-            referrerPolicy="no-referrer"
-            className="w-6 h-6 rounded-full object-cover border border-white/30 shrink-0"
-          />
-        ) : (
-          <div className="w-6 h-6 rounded-full accent-bg accent-fg text-[11px] font-black flex items-center justify-center shrink-0">
-            {displayName.charAt(0).toUpperCase()}
-          </div>
-        )
+      {user && photoURL ? (
+        <img
+          src={photoURL}
+          alt={displayName}
+          referrerPolicy="no-referrer"
+          className="w-5 h-5 rounded-full object-cover border border-white/30 shrink-0"
+        />
       ) : (
-        <div className="w-6 h-6 rounded-full bg-white/10 border border-white/20 text-zinc-200 flex items-center justify-center shrink-0">
-          <UserIcon className="w-3.5 h-3.5" />
-        </div>
+        <Settings className="w-4 h-4 text-zinc-200 shrink-0" />
       )}
-      <span className="hidden sm:inline max-w-[100px] truncate">Cuenta</span>
+      <span className="hidden sm:inline whitespace-nowrap">Ajustes</span>
     </button>
   );
 }
+

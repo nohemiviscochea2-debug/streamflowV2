@@ -123,6 +123,9 @@ service cloud.firestore {
         && (!('servers' in data) || (data.servers is list && data.servers.size() <= 30))
         && (!('episodes' in data) || (data.episodes is list && data.episodes.size() <= 500))
         && (!('availableCountries' in data) || (data.availableCountries is list && data.availableCountries.size() <= 50))
+        && (!('seasonCount' in data) || (data.seasonCount is number && data.seasonCount >= 1 && data.seasonCount <= 30))
+        && (!('seasonInfo' in data) || (data.seasonInfo is list && data.seasonInfo.size() <= 30))
+        && (!('animeDetails' in data) || (data.animeDetails is map && data.animeDetails.size() <= 20))
         && (!('updatedAt' in data) || data.updatedAt == request.time);
     }
 
@@ -303,6 +306,7 @@ service cloud.firestore {
           'title', 'description', 'posterUrl', 'backdropUrl', 'category', 'type',
           'artist', 'album', 'servers', 'episodes', 'availableCountries',
           'tags', 'searchKeywords', 'year', 'isFeatured', 'durationSeconds',
+          'seasonCount', 'seasonInfo', 'animeDetails',
           'addedAt', 'updatedAt'
         ]);
       allow update: if isAdmin() && isValidId(contentId) && isValidContent(request.resource.data)
@@ -310,6 +314,7 @@ service cloud.firestore {
           'title', 'description', 'posterUrl', 'backdropUrl', 'category', 'type',
           'artist', 'album', 'servers', 'episodes', 'availableCountries',
           'tags', 'searchKeywords', 'year', 'isFeatured', 'durationSeconds',
+          'seasonCount', 'seasonInfo', 'animeDetails',
           'addedAt', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(contentId);

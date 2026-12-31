@@ -23,6 +23,8 @@ import {
   Languages,
   Subtitles,
   Upload,
+  Lock,
+  Unlock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import Hls from "hls.js";
@@ -112,6 +114,46 @@ export default function VideoPlayer({
   const [hasError, setHasError] = useState(false);
   const [showServerMenu, setShowServerMenu] = useState(false);
   const [showContinueDrawer, setShowContinueDrawer] = useState(false);
+  const [isPlayerLocked, setIsPlayerLocked] = useState(false);
+  const [showUnlockHint, setShowUnlockHint] = useState(false);
+  const unlockHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const revealUnlockHint = useCallback(() => {
+    setShowUnlockHint(true);
+    if (unlockHintTimerRef.current) clearTimeout(unlockHintTimerRef.current);
+    unlockHintTimerRef.current = setTimeout(() => {
+      setShowUnlockHint(false);
+    }, 3200);
+  }, []);
+
+  const handleLockPlayer = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      setShowServerMenu(false);
+      setShowContinueDrawer(false);
+      setShowSpeedMenu(false);
+      setShowQualityMenu(false);
+      setShowAudioMenu(false);
+      setShowSubtitleMenu(false);
+      setIsPlayerLocked(true);
+      revealUnlockHint();
+    },
+    [revealUnlockHint]
+  );
+
+  const handleUnlockPlayer = useCallback((e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (unlockHintTimerRef.current) clearTimeout(unlockHintTimerRef.current);
+    setIsPlayerLocked(false);
+    setShowUnlockHint(false);
+    setShowControls(true);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (unlockHintTimerRef.current) clearTimeout(unlockHintTimerRef.current);
+    };
+  }, []);
 
   // HLS Quality Levels & Audio Tracks
   const [hlsLevels, setHlsLevels] = useState<HlsQualityLevel[]>([]);
@@ -754,7 +796,7 @@ export default function VideoPlayer({
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         return;
       }
-      if (isEmbed) return;
+      if (isPlayerLocked || isEmbed) return;
 
       switch (e.key) {
         case " ":
@@ -804,7 +846,7 @@ export default function VideoPlayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isEmbed, togglePlay, handleSkip, toggleFullscreen, toggleMute]);
+  }, [isEmbed, isPlayerLocked, togglePlay, handleSkip, toggleFullscreen, toggleMute]);
 
   const updateBuffered = () => {
     const el = videoRef.current;
@@ -1325,7 +1367,7 @@ export default function VideoPlayer({
       {/* Floating Top Bar */}
       <div
         className={`absolute top-0 left-0 right-0 p-3 sm:p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/90 via-black/45 to-transparent transition-opacity duration-300 z-30 ${
-          showControls || showServerMenu || showContinueDrawer || !isPlaying
+          !isPlayerLocked && (showControls || showServerMenu || showContinueDrawer || !isPlaying)
             ? "opacity-100"
             : "opacity-0 pointer-events-none"
         }`}
@@ -1377,6 +1419,18 @@ export default function VideoPlayer({
               <span className="hidden sm:inline">{dataSaver ? "Ahorro ON" : "Ahorro"}</span>
             </button>
           )}
+
+          {/* Lock Player Controls Button (keeps video playing, hides overlays) */}
+          <button
+            type="button"
+            onClick={handleLockPlayer}
+            className="flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full border backdrop-blur-md transition-colors cursor-pointer bg-black/75 border-white/15 text-zinc-200 hover:text-white hover:border-white/40"
+            title="Bloquear pantalla y ocultar controles (el video sigue reproduciéndose)"
+            aria-label="Bloquear reproductor"
+          >
+            <Lock className="w-3 h-3" />
+            <span className="hidden sm:inline">Bloquear</span>
+          </button>
 
           {servers && servers.length > 0 && (
             <div className="relative">
@@ -1538,7 +1592,8 @@ export default function VideoPlayer({
 
       {/* Center Play Button */}
       <AnimatePresence>
-        {!isEmbed &&
+        {!isPlayerLocked &&
+          !isEmbed &&
           !isPlaying &&
           !hasError &&
           !isResolving &&
@@ -1572,7 +1627,7 @@ export default function VideoPlayer({
       {!isEmbed && (
         <div
           className={`absolute bottom-0 left-0 right-0 p-3.5 sm:p-4 space-y-2 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-opacity duration-300 z-20 ${
-            showControls || !isPlaying
+            !isPlayerLocked && (showControls || !isPlaying)
               ? "opacity-100 pointer-events-auto"
               : "opacity-0 pointer-events-none"
           }`}
@@ -1966,6 +2021,45 @@ export default function VideoPlayer({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Protective Screen-Lock Overlay (blocks accidental clicks/taps while video keeps playing) */}
+      {isPlayerLocked && (
+        <div
+          className="absolute inset-0 z-50 cursor-pointer select-none"
+          onClick={(e) => {
+            e.stopPropagation();
+            revealUnlockHint();
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            revealUnlockHint();
+          }}
+          aria-label="Reproductor bloqueado. Toca para mostrar el botón de desbloqueo."
+        >
+          <AnimatePresence>
+            {showUnlockHint && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="absolute top-4 right-4 flex items-center gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={handleUnlockPlayer}
+                  className="px-4 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/30 backdrop-blur-md shadow-2xl flex items-center gap-2 text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                  aria-label="Desbloquear reproductor"
+                >
+                  <Unlock className="w-4 h-4 text-emerald-400" />
+                  <span>Desbloquear controles</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
     </div>

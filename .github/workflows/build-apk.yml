@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build Universal Android APK (StreamFlow 2.0)
+    name: Build Universal Android APK (StreamFlow)
     runs-on: ubuntu-latest
 
     steps:
