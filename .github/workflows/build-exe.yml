@@ -44,14 +44,22 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Typecheck & Automated Tests (TS + Rules)
-        run: |
-          npm run lint
-          npm test
-          npx eslint firestore.rules
+      - name: Typecheck (TypeScript)
+        run: npm run lint
+
+      - name: Run Automated Tests
+        run: npm test
+
+      - name: Validate Firestore Security Rules
+        run: npx eslint firestore.rules
 
       - name: Generate native Windows icons (.ico / .png)
-        run: npx --yes @tauri-apps/cli@2 icon public/pwa-512x512.png
+        run: npx --yes @tauri-apps/cli@2 icon public/pwa-512x512.png -o src-tauri/icons
+
+      - name: Build StreamFlow Web Bundle
+        env:
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
+        run: npm run build
 
       - name: Run Rust unit tests (src-tauri)
         run: cargo test --manifest-path src-tauri/Cargo.toml

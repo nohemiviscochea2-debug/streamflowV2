@@ -225,16 +225,19 @@ fn sanitize_plain_text(input: String, max_len: usize) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            get_native_system_info,
-            validate_media_url,
-            evaluate_offline_source,
-            compute_sha256_hex,
-            sanitize_plain_text
-        ])
-        .run(tauri::generate_context!())
-        .expect("No se pudo iniciar la aplicación nativa StreamFlow");
+    #[cfg(not(test))]
+    {
+        tauri::Builder::default()
+            .invoke_handler(tauri::generate_handler![
+                get_native_system_info,
+                validate_media_url,
+                evaluate_offline_source,
+                compute_sha256_hex,
+                sanitize_plain_text
+            ])
+            .run(tauri::generate_context!())
+            .expect("No se pudo iniciar la aplicación nativa StreamFlow");
+    }
 }
 
 #[cfg(test)]
