@@ -43,7 +43,7 @@ import {
   signInOrLinkWithGoogleSmart,
   signInWithEmailSmart,
   registerWithEmailSmart,
-  decodeApkAuthCode,
+  exchangeApkBridgeCode,
   applyGoogleTokensToSession,
 } from "@/src/lib/nativeAuth";
 import {
@@ -520,17 +520,11 @@ export default function AccountModal({
 
   const handleApplyApkAuthCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    const tokens = decodeApkAuthCode(apkAuthCode);
-    if (!tokens) {
-      const msg = "El código de autorización no es válido. Cópialo completo desde el navegador.";
-      if (user) setGoogleLinkStatus({ type: "error", text: msg });
-      else setLoginError(msg);
-      return;
-    }
     try {
       setIsLoggingIn(true);
       setLoginError(null);
       setGoogleLinkStatus(null);
+      const tokens = await exchangeApkBridgeCode(apkAuthCode);
       await applyGoogleTokensToSession(tokens, user ? "link" : "signin");
       setApkAuthCode("");
       setShowApkCodeBox(false);

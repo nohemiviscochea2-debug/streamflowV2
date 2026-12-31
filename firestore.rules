@@ -22,29 +22,88 @@ service cloud.firestore {
       return email.lower().replace('[^a-z0-9]', '_');
     }
 
-    // Verified super-administrators (can manage delegated admins)
-    function isSuperAdmin() {
-      return isVerifiedUser()
-        && ('email' in request.auth.token)
-        && request.auth.token.email is string
-        && (
-          request.auth.token.email.lower() == "nohemiviscochea2@gmail.com" ||
-          request.auth.token.email.lower() == "yornnielmartinez230@gmail.com"
-        );
-    }
-
-    // Dual super-admins OR delegated admins authorized in /app_admins
-    function isAdmin() {
-      return isSuperAdmin() || (
-        isVerifiedUser()
-        && ('email' in request.auth.token)
-        && request.auth.token.email is string
-        && exists(/databases/$(database)/documents/app_admins/$(adminKeyFromEmail(request.auth.token.email)))
+    function hasClaimRole(roleName) {
+      return isVerifiedUser() && (
+        ('role' in request.auth.token && request.auth.token.role == roleName) ||
+        (roleName == 'superadmin' && request.auth.token.superadmin == true) ||
+        (roleName == 'admin' && request.auth.token.admin == true) ||
+        (roleName == 'moderator' && request.auth.token.moderator == true)
       );
     }
 
+    function roleDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/app_roles/$(request.auth.uid));
+    }
+
+    function roleDocValue() {
+      return get(/databases/$(database)/documents/app_roles/$(request.auth.uid)).data.role;
+    }
+
+    // Verified super-administrators: Custom Claims FIRST, then protected /app_roles,
+    // plus server-verified bootstrap accounts for Starter Tier compatibility until Claims are deployed.
+    function isSuperAdmin() {
+      return hasClaimRole('superadmin')
+        || (isVerifiedUser() && roleDocExists() && roleDocValue() == 'superadmin')
+        || (
+          isVerifiedUser()
+          && ('email' in request.auth.token)
+          && request.auth.token.email is string
+          && (
+            request.auth.token.email.lower() == "nohemiviscochea2@gmail.com" ||
+            request.auth.token.email.lower() == "yornnielmartinez230@gmail.com"
+          )
+        );
+    }
+
+    // Administrators: superadmin OR admin Custom Claim OR /app_roles admin OR legacy /app_admins
+    function isAdmin() {
+      return isSuperAdmin()
+        || hasClaimRole('admin')
+        || (isVerifiedUser() && roleDocExists() && roleDocValue() == 'admin')
+        || (
+          isVerifiedUser()
+          && ('email' in request.auth.token)
+          && request.auth.token.email is string
+          && exists(/databases/$(database)/documents/app_admins/$(adminKeyFromEmail(request.auth.token.email)))
+        );
+    }
+
+    // Moderators have limited content-moderation permissions (cannot manage catalog, roles, or suspensions)
+    function isModerator() {
+      return isAdmin()
+        || hasClaimRole('moderator')
+        || (isVerifiedUser() && roleDocExists() && roleDocValue() == 'moderator');
+    }
+
+    function isNotSuspended() {
+      return isSignedIn()
+        && !exists(/databases/$(database)/documents/user_suspensions/$(request.auth.uid));
+    }
+
     function isNotChatBanned() {
-      return isSignedIn() && !exists(/databases/$(database)/documents/chat_bans/$(request.auth.uid));
+      return isNotSuspended()
+        && !exists(/databases/$(database)/documents/chat_bans/$(request.auth.uid));
+    }
+
+    function isOwnReactionMapUpdate() {
+      return (!('reactions' in resource.data) && request.resource.data.reactions is map && request.resource.data.reactions.size() == 1 && request.auth.uid in request.resource.data.reactions)
+        || (
+          'reactions' in resource.data
+          && request.resource.data.reactions is map
+          && request.resource.data.reactions.size() <= 60
+          && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid])
+        );
+    }
+
+    function isOwnLikeToggle() {
+      let oldLikes = resource.data.likeUids;
+      let newLikes = request.resource.data.likeUids;
+      return newLikes is list
+        && newLikes.size() <= 500
+        && (
+          (!(request.auth.uid in oldLikes) && newLikes.hasAll(oldLikes) && newLikes.size() == oldLikes.size() + 1 && request.auth.uid in newLikes)
+          || ((request.auth.uid in oldLikes) && oldLikes.hasAll(newLikes) && newLikes.size() == oldLikes.size() - 1 && !(request.auth.uid in newLikes))
+        );
     }
 
     function isValidContent(data) {
@@ -69,12 +128,16 @@ service cloud.firestore {
 
     function isValidNotificationPrefs(prefs) {
       return prefs is map
-        && prefs.keys().hasOnly(['releases', 'music', 'account', 'chat', 'announcements'])
+        && prefs.keys().hasOnly(['releases', 'music', 'account', 'chat', 'announcements', 'friends', 'watchParty', 'replies', 'system'])
         && (!('releases' in prefs) || prefs.releases is bool)
         && (!('music' in prefs) || prefs.music is bool)
         && (!('account' in prefs) || prefs.account is bool)
         && (!('chat' in prefs) || prefs.chat is bool)
-        && (!('announcements' in prefs) || prefs.announcements is bool);
+        && (!('announcements' in prefs) || prefs.announcements is bool)
+        && (!('friends' in prefs) || prefs.friends is bool)
+        && (!('watchParty' in prefs) || prefs.watchParty is bool)
+        && (!('replies' in prefs) || prefs.replies is bool)
+        && (!('system' in prefs) || prefs.system is bool);
     }
 
     function isValidUserProfile(data) {
@@ -90,8 +153,37 @@ service cloud.firestore {
         && (!('adultUnlocked' in data) || data.adultUnlocked is bool)
         && (!('adultAgeVerified' in data) || data.adultAgeVerified is bool)
         && (!('adultBirthYear' in data) || (data.adultBirthYear is number && data.adultBirthYear >= 1900 && data.adultBirthYear <= 2020))
-        && (!('adultPinHash' in data) || (data.adultPinHash is string && data.adultPinHash.size() <= 160))
+        && (!('adultPinHash' in data) || (data.adultPinHash is string && data.adultPinHash.size() <= 200))
         && (!('accentTheme' in data) || data.accentTheme in ['red', 'blue', 'purple', 'silver'])
+        && (!('activeProfileId' in data) || (data.activeProfileId is string && data.activeProfileId.size() <= 64))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSubProfile(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 32
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 250000
+        && (!('isKids' in data) || data.isKids is bool)
+        && (!('language' in data) || (data.language is string && data.language.size() <= 16))
+        && (!('subtitleLang' in data) || (data.subtitleLang is string && data.subtitleLang.size() <= 16))
+        && (!('pauseHistory' in data) || data.pauseHistory is bool)
+        && (!('privacyMode' in data) || data.privacyMode in ['public', 'friends', 'private'])
+        && (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 300))
+        && (!('favoriteGenres' in data) || (data.favoriteGenres is list && data.favoriteGenres.size() <= 12))
+        && (!('excludedGenres' in data) || (data.excludedGenres is list && data.excludedGenres.size() <= 12))
+        && (!('playerPrefs' in data) || (data.playerPrefs is map && data.playerPrefs.keys().hasOnly(['audioLang', 'subtitleLang', 'subtitleOffset', 'playbackRate', 'subtitleSize', 'preferredQuality'])))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHistoryEntry(data) {
+      return data.contentId is string && data.contentId.size() >= 1 && data.contentId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.type in ['movie', 'series', 'music']
+        && data.category is string && data.category.size() <= 80
+        && (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 2000))
+        && data.lastTime is number && data.lastTime >= 0 && data.lastTime <= 86400
+        && (!('duration' in data) || (data.duration is number && data.duration >= 0 && data.duration <= 86400))
+        && (!('completed' in data) || data.completed is bool)
+        && (!('lastEpisode' in data) || (data.lastEpisode is number && data.lastEpisode >= 0 && data.lastEpisode <= 5000))
         && data.updatedAt == request.time;
     }
 
@@ -101,6 +193,9 @@ service cloud.firestore {
         && data.friendCode is string && data.friendCode.size() >= 3 && data.friendCode.size() <= 24
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 250000))
         && (!('lastActiveAt' in data) || data.lastActiveAt == request.time)
+        && (!('isPrivate' in data) || data.isPrivate is bool)
+        && (!('hideLastActive' in data) || data.hideLastActive is bool)
+        && (!('allowFriendRequests' in data) || data.allowFriendRequests is bool)
         && data.updatedAt == request.time;
     }
 
@@ -115,10 +210,10 @@ service cloud.firestore {
     function isValidUserProgress(data) {
       return data.userId is string && data.userId == request.auth.uid
         && data.contentId is string && data.contentId.size() >= 1 && data.contentId.size() <= 128
-        && data.lastTime is number && data.lastTime >= 0
+        && data.lastTime is number && data.lastTime >= 0 && data.lastTime <= 86400
         && (!('duration' in data) || (data.duration is number && data.duration >= 0 && data.duration <= 86400))
         && (!('completed' in data) || data.completed is bool)
-        && (!('lastEpisode' in data) || (data.lastEpisode is number && data.lastEpisode >= 0))
+        && (!('lastEpisode' in data) || (data.lastEpisode is number && data.lastEpisode >= 0 && data.lastEpisode <= 5000))
         && data.updatedAt == request.time;
     }
 
@@ -171,6 +266,7 @@ service cloud.firestore {
         && data.likeUids is list && data.likeUids.size() <= 500 && (data.likeUids.size() == 0 || data.likeUids[0] is string)
         && data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 10000
         && (!('pinned' in data) || data.pinned is bool)
+        && (!('hidden' in data) || data.hidden is bool)
         && (!('editedAt' in data) || data.editedAt == request.time)
         && (!('updatedAt' in data) || data.updatedAt == request.time);
     }
@@ -235,7 +331,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(announcementId);
     }
 
-    // Private user profiles: strictly readable/writable/deletable only by the owner or verified admins
+    // Private user account documents (isolated strictly to owner or verified admins)
     match /users/{userId} {
       allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
@@ -245,7 +341,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
-          'dataSaverEnabled', 'accentTheme',
+          'dataSaverEnabled', 'accentTheme', 'activeProfileId',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
           'updatedAt'
         ]);
@@ -254,7 +350,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'displayName', 'photoURL', 'friendCode', 'favoriteIds',
           'notificationsEnabled', 'notificationPrefs', 'readNotificationIds', 'dismissedNotificationIds',
-          'dataSaverEnabled', 'accentTheme',
+          'dataSaverEnabled', 'accentTheme', 'activeProfileId',
           'adultUnlocked', 'adultAgeVerified', 'adultBirthYear', 'adultPinHash',
           'updatedAt'
         ]);
@@ -272,15 +368,96 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'description', 'trackIds', 'updatedAt']);
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(playlistId);
       }
+
+      // StreamFlow 2.0: Isolated multi-profile system (up to separate favorites/prefs/history per profile)
+      match /profiles/{profileId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && request.auth.uid == userId && isValidId(profileId)
+          && isValidSubProfile(request.resource.data)
+          && request.resource.data.keys().hasAll(['name', 'avatar', 'updatedAt'])
+          && request.resource.data.keys().hasOnly([
+            'name', 'avatar', 'isKids', 'language', 'subtitleLang', 'pauseHistory',
+            'privacyMode', 'favoriteIds', 'favoriteGenres', 'excludedGenres',
+            'playerPrefs', 'createdAt', 'updatedAt'
+          ]);
+        allow update: if isSignedIn() && request.auth.uid == userId && isValidId(profileId)
+          && isValidSubProfile(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'avatar', 'isKids', 'language', 'subtitleLang', 'pauseHistory',
+            'privacyMode', 'favoriteIds', 'favoriteGenres', 'excludedGenres',
+            'playerPrefs', 'updatedAt'
+          ]);
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(profileId);
+
+        // StreamFlow 2.0: Per-profile advanced playback history
+        match /history/{contentId} {
+          allow get, list: if isSignedIn() && request.auth.uid == userId;
+          allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(contentId)
+            && isValidHistoryEntry(request.resource.data)
+            && request.resource.data.keys().hasAll(['contentId', 'title', 'type', 'category', 'lastTime', 'updatedAt'])
+            && request.resource.data.keys().hasOnly([
+              'contentId', 'title', 'type', 'category', 'posterUrl',
+              'lastTime', 'duration', 'completed', 'lastEpisode', 'updatedAt'
+            ]);
+          allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(contentId);
+        }
+      }
+
+      // StreamFlow 2.0: Per-user notification inbox (strictly private read/manage)
+      match /notifications/{notifId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(notifId)
+          && request.resource.data.keys().hasAll(['kind', 'title', 'body', 'read', 'senderUid', 'createdAt'])
+          && request.resource.data.keys().hasOnly([
+            'kind', 'title', 'body', 'read', 'senderUid', 'senderName',
+            'linkId', 'partyCode', 'contentId', 'createdAt'
+          ])
+          && request.resource.data.kind in ['friend_request', 'friend_accepted', 'message', 'watch_party_invite', 'reply', 'comment', 'system']
+          && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 120
+          && request.resource.data.body is string && request.resource.data.body.size() >= 1 && request.resource.data.body.size() <= 300
+          && request.resource.data.read == false
+          && (request.resource.data.senderUid == request.auth.uid || isAdmin())
+          && (!('senderName' in request.resource.data) || (request.resource.data.senderName is string && request.resource.data.senderName.size() <= 60))
+          && (!('linkId' in request.resource.data) || (request.resource.data.linkId is string && request.resource.data.linkId.size() <= 128))
+          && (!('partyCode' in request.resource.data) || (request.resource.data.partyCode is string && request.resource.data.partyCode.size() <= 16))
+          && (!('contentId' in request.resource.data) || (request.resource.data.contentId is string && request.resource.data.contentId.size() <= 128))
+          && request.resource.data.createdAt == request.time;
+        allow update: if isSignedIn() && request.auth.uid == userId && isValidId(notifId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(notifId);
+      }
     }
 
-    // Minimal public profile directory for finding friends (no emails, no private settings)
+    // Minimal public profile directory for finding friends (respects privacy flags)
     match /public_profiles/{userId} {
       allow get, list: if isSignedIn();
       allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
         && isValidPublicProfile(request.resource.data)
         && request.resource.data.keys().hasAll(['displayName', 'searchName', 'friendCode', 'updatedAt'])
-        && request.resource.data.keys().hasOnly(['displayName', 'searchName', 'photoURL', 'friendCode', 'lastActiveAt', 'updatedAt']);
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'searchName', 'photoURL', 'friendCode',
+          'lastActiveAt', 'isPrivate', 'hideLastActive', 'allowFriendRequests', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Privacy settings per account (DM/friend request permissions)
+    match /user_privacy/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(userId)
+        && request.resource.data.keys().hasAll(['profileVisibility', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'profileVisibility', 'hideLastActive', 'showPhoto',
+          'friendRequestsPolicy', 'messagesPolicy', 'updatedAt'
+        ])
+        && request.resource.data.profileVisibility in ['public', 'friends', 'private']
+        && (!('hideLastActive' in request.resource.data) || request.resource.data.hideLastActive is bool)
+        && (!('showPhoto' in request.resource.data) || request.resource.data.showPhoto is bool)
+        && (!('friendRequestsPolicy' in request.resource.data) || request.resource.data.friendRequestsPolicy in ['everyone', 'nobody'])
+        && (!('messagesPolicy' in request.resource.data) || request.resource.data.messagesPolicy in ['everyone', 'friends', 'nobody'])
+        && request.resource.data.updatedAt == request.time;
       allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
     }
 
@@ -341,14 +518,14 @@ service cloud.firestore {
       allow delete: if isSignedIn() && (request.auth.uid in resource.data.participants);
     }
 
-    // Private 1-to-1 chats (strictly isolated to participants)
+    // Private 1-to-1 chats (strictly isolated to participants; respects blocks)
     match /chats/{chatId} {
       allow get: if isSignedIn() && (
         resource == null ||
         request.auth.uid in resource.data.participants
       );
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
-      allow create: if isSignedIn() && isValidId(chatId)
+      allow create: if isSignedIn() && isNotChatBanned() && isValidId(chatId)
         && request.resource.data.keys().hasAll(['participants', 'lastMessageText', 'lastSenderId', 'lastMessageAt'])
         && request.resource.data.keys().hasOnly(['participants', 'lastMessageText', 'lastSenderId', 'lastMessageAt', 'unreadBy'])
         && isValidPairParticipants(request.resource.data.participants)
@@ -368,6 +545,7 @@ service cloud.firestore {
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants);
         allow create: if isSignedIn() && isNotChatBanned() && isValidId(messageId)
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
+          && (!exists(/databases/$(database)/documents/friendships/$(chatId)) || get(/databases/$(database)/documents/friendships/$(chatId)).data.blockedBy == null)
           && request.resource.data.keys().hasAll(['senderId', 'kind', 'text', 'createdAt'])
           && request.resource.data.keys().hasOnly(['senderId', 'kind', 'text', 'sharedContent', 'replyTo', 'reactions', 'editedAt', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
@@ -379,7 +557,7 @@ service cloud.firestore {
         allow update: if isSignedIn() && isValidId(messageId)
           && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
           && (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) && isOwnReactionMapUpdate())
             || (
               resource.data.senderId == request.auth.uid
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
@@ -387,11 +565,11 @@ service cloud.firestore {
               && request.resource.data.editedAt == request.time
             )
           );
-        allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isModerator());
       }
     }
 
-    // General community chat room (signed-in users; respects chat_bans)
+    // General community chat room (signed-in users; owner-only reactions)
     match /community_messages/{messageId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && isNotChatBanned() && isValidId(messageId)
@@ -406,7 +584,7 @@ service cloud.firestore {
         && (!('replyTo' in request.resource.data) || isValidReplyTo(request.resource.data.replyTo))
         && request.resource.data.createdAt == request.time;
       allow update: if isSignedIn() && isValidId(messageId) && (
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) && isOwnReactionMapUpdate())
         || (
           resource.data.senderId == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
@@ -414,24 +592,32 @@ service cloud.firestore {
           && request.resource.data.editedAt == request.time
         )
       );
-      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isModerator());
     }
 
-    // Community posts feed (public read, authenticated create, author/admin manage)
+    // Community posts feed (owner-only like toggling & bounded ±1 comment counter)
     match /community_posts/{postId} {
       allow read: if true;
       allow create: if isSignedIn() && isNotChatBanned() && isValidId(postId)
         && isValidCommunityPost(request.resource.data)
         && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.likeUids.size() == 0
+        && request.resource.data.commentsCount == 0
         && request.resource.data.keys().hasAll(['authorUid', 'authorName', 'category', 'text', 'likeUids', 'commentsCount', 'createdAt'])
         && request.resource.data.keys().hasOnly([
           'authorUid', 'authorName', 'authorPhotoURL', 'category', 'title', 'text',
-          'imageUrl', 'sharedContent', 'likeUids', 'commentsCount', 'pinned', 'editedAt', 'createdAt', 'updatedAt'
+          'imageUrl', 'sharedContent', 'likeUids', 'commentsCount', 'pinned', 'hidden', 'editedAt', 'createdAt', 'updatedAt'
         ])
-        && (!('pinned' in request.resource.data) || request.resource.data.pinned == false || isAdmin())
+        && (!('pinned' in request.resource.data) || request.resource.data.pinned == false || isModerator())
+        && (!('hidden' in request.resource.data) || request.resource.data.hidden == false || isModerator())
         && request.resource.data.createdAt == request.time;
       allow update: if isSignedIn() && isValidId(postId) && isValidCommunityPost(request.resource.data) && (
         isAdmin()
+        || (
+          isModerator()
+          && request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned', 'hidden', 'updatedAt'])
+        )
         || (
           resource.data.authorUid == request.auth.uid
           && request.resource.data.authorUid == resource.data.authorUid
@@ -440,13 +626,18 @@ service cloud.firestore {
         || (
           request.resource.data.authorUid == resource.data.authorUid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeUids'])
+          && isOwnLikeToggle()
         )
         || (
-          request.resource.data.authorUid == resource.data.authorUid
+          isNotChatBanned()
+          && request.resource.data.authorUid == resource.data.authorUid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+          && request.resource.data.commentsCount is number
+          && (request.resource.data.commentsCount == resource.data.commentsCount + 1 || request.resource.data.commentsCount == resource.data.commentsCount - 1)
+          && request.resource.data.updatedAt == request.time
         )
       );
-      allow delete: if isSignedIn() && isValidId(postId) && (resource.data.authorUid == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(postId) && (resource.data.authorUid == request.auth.uid || isModerator());
 
       match /comments/{commentId} {
         allow read: if true;
@@ -461,14 +652,203 @@ service cloud.firestore {
           && resource.data.authorUid == request.auth.uid
           && request.resource.data.authorUid == resource.data.authorUid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(commentId) && (resource.data.authorUid == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && isValidId(commentId) && (resource.data.authorUid == request.auth.uid || isModerator());
       }
     }
 
-    // Bug reports & suggestions (strictly PII-isolated: only author or admin can read)
+    // StreamFlow 2.0: Watch Party rooms (real-time Firestore sync, host-controlled, kick-enforced)
+    match /watch_parties/{partyId} {
+      allow get: if isSignedIn() && (
+        resource == null
+        || isAdmin()
+        || isModerator()
+        || request.auth.uid == resource.data.hostUid
+        || (request.auth.uid in resource.data.participantUids)
+        || (resource.data.isOpen == true && !(request.auth.uid in resource.data.kickedUids))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || isModerator()
+        || request.auth.uid == resource.data.hostUid
+        || (request.auth.uid in resource.data.participantUids)
+      );
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(partyId)
+        && request.resource.data.keys().hasAll([
+          'code', 'hostUid', 'hostName', 'contentId', 'contentTitle', 'contentType',
+          'isPlaying', 'playbackTime', 'maxParticipants', 'participantUids', 'kickedUids', 'isOpen', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'code', 'hostUid', 'hostName', 'contentId', 'contentTitle', 'contentType', 'posterUrl', 'episodeNumber',
+          'isPlaying', 'playbackTime', 'playbackUpdatedAtMs', 'maxParticipants',
+          'participantUids', 'participantNames', 'kickedUids', 'isOpen', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.code is string && request.resource.data.code.size() >= 4 && request.resource.data.code.size() <= 12
+        && request.resource.data.hostName is string && request.resource.data.hostName.size() >= 1 && request.resource.data.hostName.size() <= 60
+        && request.resource.data.contentId is string && request.resource.data.contentId.size() <= 128
+        && request.resource.data.contentTitle is string && request.resource.data.contentTitle.size() <= 200
+        && request.resource.data.contentType in ['movie', 'series', 'music']
+        && (!('posterUrl' in request.resource.data) || (request.resource.data.posterUrl is string && request.resource.data.posterUrl.size() <= 2000))
+        && (!('episodeNumber' in request.resource.data) || (request.resource.data.episodeNumber is number && request.resource.data.episodeNumber >= 0 && request.resource.data.episodeNumber <= 5000))
+        && request.resource.data.isPlaying is bool
+        && request.resource.data.playbackTime is number && request.resource.data.playbackTime >= 0 && request.resource.data.playbackTime <= 86400
+        && request.resource.data.maxParticipants is number && request.resource.data.maxParticipants >= 2 && request.resource.data.maxParticipants <= 25
+        && request.resource.data.participantUids is list && request.resource.data.participantUids.size() == 1 && request.resource.data.participantUids[0] == request.auth.uid
+        && request.resource.data.kickedUids is list && request.resource.data.kickedUids.size() == 0
+        && request.resource.data.isOpen == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(partyId) && (
+        // Host full room controls
+        (
+          request.auth.uid == resource.data.hostUid
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.code == resource.data.code
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'contentId', 'contentTitle', 'contentType', 'posterUrl', 'episodeNumber',
+            'isPlaying', 'playbackTime', 'playbackUpdatedAtMs', 'maxParticipants',
+            'participantUids', 'participantNames', 'kickedUids', 'isOpen', 'updatedAt'
+          ])
+          && request.resource.data.participantUids is list
+          && request.resource.data.participantUids.size() <= resource.data.maxParticipants
+          && request.resource.data.updatedAt == request.time
+        )
+        // Moderator/Admin emergency close
+        || (
+          isModerator()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isOpen', 'updatedAt'])
+          && request.resource.data.isOpen == false
+          && request.resource.data.updatedAt == request.time
+        )
+        // Non-kicked user joining or leaving themselves only
+        || (
+          isNotSuspended()
+          && resource.data.isOpen == true
+          && !(request.auth.uid in resource.data.kickedUids)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantUids', 'participantNames', 'updatedAt'])
+          && request.resource.data.participantUids is list
+          && request.resource.data.participantUids.size() <= resource.data.maxParticipants
+          && (
+            (request.resource.data.participantUids.hasAll(resource.data.participantUids) && request.resource.data.participantUids.size() == resource.data.participantUids.size() + 1 && request.auth.uid in request.resource.data.participantUids)
+            || (resource.data.participantUids.hasAll(request.resource.data.participantUids) && request.resource.data.participantUids.size() == resource.data.participantUids.size() - 1 && !(request.auth.uid in request.resource.data.participantUids))
+          )
+          && request.resource.data.updatedAt == request.time
+        )
+      );
+      allow delete: if isSignedIn() && (request.auth.uid == resource.data.hostUid || isAdmin());
+
+      match /messages/{msgId} {
+        allow get, list: if isSignedIn() && (
+          isAdmin()
+          || isModerator()
+          || request.auth.uid == get(/databases/$(database)/documents/watch_parties/$(partyId)).data.hostUid
+          || (request.auth.uid in get(/databases/$(database)/documents/watch_parties/$(partyId)).data.participantUids)
+        );
+        allow create: if isSignedIn() && isNotChatBanned() && isValidId(msgId)
+          && !(request.auth.uid in get(/databases/$(database)/documents/watch_parties/$(partyId)).data.kickedUids)
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/watch_parties/$(partyId)).data.hostUid
+            || request.auth.uid in get(/databases/$(database)/documents/watch_parties/$(partyId)).data.participantUids
+          )
+          && request.resource.data.keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string && request.resource.data.senderName.size() >= 1 && request.resource.data.senderName.size() <= 60
+          && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 500
+          && request.resource.data.createdAt == request.time;
+        allow delete: if isSignedIn() && (
+          resource.data.senderId == request.auth.uid
+          || request.auth.uid == get(/databases/$(database)/documents/watch_parties/$(partyId)).data.hostUid
+          || isModerator()
+        );
+      }
+    }
+
+    // StreamFlow 2.0: Content Ratings & Reviews (1 review per user per content)
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(reviewId)
+        && request.resource.data.keys().hasAll(['contentId', 'authorUid', 'authorName', 'rating', 'text', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'contentId', 'contentTitle', 'authorUid', 'authorName', 'authorPhotoURL',
+          'rating', 'text', 'spoiler', 'hidden', 'reportCount', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.contentId is string && request.resource.data.contentId.size() >= 1 && request.resource.data.contentId.size() <= 128
+        && request.resource.data.authorName is string && request.resource.data.authorName.size() >= 1 && request.resource.data.authorName.size() <= 60
+        && (!('authorPhotoURL' in request.resource.data) || (request.resource.data.authorPhotoURL is string && request.resource.data.authorPhotoURL.size() <= 250000))
+        && request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.text is string && request.resource.data.text.size() >= 3 && request.resource.data.text.size() <= 1200
+        && (!('spoiler' in request.resource.data) || request.resource.data.spoiler is bool)
+        && (!('hidden' in request.resource.data) || request.resource.data.hidden == false)
+        && (!('reportCount' in request.resource.data) || request.resource.data.reportCount == 0)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(reviewId) && (
+        (
+          resource.data.authorUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'text', 'spoiler', 'updatedAt'])
+          && request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+          && request.resource.data.text is string && request.resource.data.text.size() >= 3 && request.resource.data.text.size() <= 1200
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          isModerator()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hidden', 'updatedAt'])
+          && request.resource.data.hidden is bool
+          && request.resource.data.updatedAt == request.time
+        )
+      );
+      allow delete: if isSignedIn() && (resource.data.authorUid == request.auth.uid || isModerator());
+    }
+
+    // StreamFlow 2.0: Review & Content Moderation Reports
+    match /review_reports/{reportId} {
+      allow get, list: if isModerator();
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(reportId)
+        && request.resource.data.keys().hasAll(['targetType', 'targetId', 'reason', 'reporterUid', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['targetType', 'targetId', 'reason', 'detail', 'reporterUid', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.targetType in ['review', 'post', 'user', 'watch_party']
+        && request.resource.data.targetId is string && request.resource.data.targetId.size() >= 1 && request.resource.data.targetId.size() <= 128
+        && request.resource.data.reason is string && request.resource.data.reason.size() >= 3 && request.resource.data.reason.size() <= 120
+        && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 500))
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isModerator() && isValidId(reportId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['pending', 'reviewed', 'resolved', 'dismissed']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // StreamFlow 2.0: Public / Private Recommendation Lists
+    match /public_lists/{listId} {
+      allow get, list: if resource.data.isPublic == true
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid)
+        || isModerator();
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(listId)
+        && request.resource.data.keys().hasAll(['ownerUid', 'ownerName', 'title', 'itemIds', 'isPublic', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'title', 'description', 'itemIds', 'isPublic', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerName is string && request.resource.data.ownerName.size() <= 60
+        && request.resource.data.title is string && request.resource.data.title.size() >= 2 && request.resource.data.title.size() <= 80
+        && (!('description' in request.resource.data) || (request.resource.data.description is string && request.resource.data.description.size() <= 300))
+        && request.resource.data.itemIds is list && request.resource.data.itemIds.size() <= 100
+        && request.resource.data.isPublic is bool
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(listId)
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'description', 'itemIds', 'isPublic', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isModerator());
+    }
+
+    // Bug reports & suggestions (strictly PII-isolated: only author or moderator/admin can read)
     match /feedback_reports/{reportId} {
-      allow get: if isSignedIn() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
-      allow list: if isSignedIn() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
+      allow get: if isSignedIn() && (isModerator() || resource.data.createdByUid == request.auth.uid);
+      allow list: if isSignedIn() && (isModerator() || resource.data.createdByUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isValidFeedbackReport(request.resource.data)
         && request.resource.data.keys().hasAll(['kind', 'title', 'description', 'device', 'status', 'createdAt'])
@@ -479,10 +859,75 @@ service cloud.firestore {
           || (!isSignedIn() && (!('createdByUid' in request.resource.data) || request.resource.data.createdByUid == null))
         )
         && request.resource.data.createdAt == request.time;
-      allow update: if isAdmin() && isValidId(reportId)
+      allow update: if isModerator() && isValidId(reportId)
         && isValidFeedbackReport(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Player & unavailable source error logs (write by signed-in, read/resolve by admins)
+    match /player_errors/{errorId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(errorId)
+        && request.resource.data.keys().hasAll(['contentId', 'errorCode', 'message', 'platform', 'reporterUid', 'resolved', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['contentId', 'contentTitle', 'serverName', 'errorCode', 'message', 'platform', 'reporterUid', 'resolved', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.contentId is string && request.resource.data.contentId.size() <= 128
+        && (!('contentTitle' in request.resource.data) || (request.resource.data.contentTitle is string && request.resource.data.contentTitle.size() <= 200))
+        && (!('serverName' in request.resource.data) || (request.resource.data.serverName is string && request.resource.data.serverName.size() <= 80))
+        && request.resource.data.errorCode is string && request.resource.data.errorCode.size() <= 60
+        && request.resource.data.message is string && request.resource.data.message.size() <= 300
+        && request.resource.data.platform in ['web', 'mobile', 'tv', 'apk']
+        && request.resource.data.resolved == false
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidId(errorId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved'])
+        && request.resource.data.resolved is bool;
+      allow delete: if isAdmin() && isValidId(errorId);
+    }
+
+    // Immutable admin action audit log (append-only; NO updates or deletes permitted)
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isModerator() && isValidId(logId)
+        && request.resource.data.keys().hasAll(['actorUid', 'actorRole', 'action', 'targetType', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorRole in ['superadmin', 'admin', 'moderator']
+        && request.resource.data.action is string && request.resource.data.action.size() >= 2 && request.resource.data.action.size() <= 80
+        && request.resource.data.targetType is string && request.resource.data.targetType.size() >= 2 && request.resource.data.targetType.size() <= 50
+        && (!('targetId' in request.resource.data) || (request.resource.data.targetId is string && request.resource.data.targetId.size() <= 128))
+        && (!('reason' in request.resource.data) || (request.resource.data.reason is string && request.resource.data.reason.size() <= 300))
+        && (!('actorEmail' in request.resource.data) || (request.resource.data.actorEmail is string && request.resource.data.actorEmail.size() <= 150))
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Role assignments by UID (strictly superadmin-writable; users CANNOT self-promote)
+    match /app_roles/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() && isValidId(uid)
+        && request.resource.data.keys().hasAll(['role', 'assignedBy', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['role', 'email', 'assignedBy', 'updatedAt'])
+        && request.resource.data.role in ['admin', 'moderator', 'user']
+        && request.resource.data.assignedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // Account suspensions (strictly admin-only; enforced by isNotSuspended())
+    match /user_suspensions/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(userId)
+        && request.resource.data.keys().hasAll(['reason', 'suspendedBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['reason', 'displayName', 'suspendedBy', 'createdAt'])
+        && request.resource.data.reason is string && request.resource.data.reason.size() >= 3 && request.resource.data.reason.size() <= 300
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60))
+        && request.resource.data.suspendedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // Private playback progress: strictly isolated to the signed-in owner
@@ -517,7 +962,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(contentId);
     }
 
-    // Delegated admins managed strictly by verified super-admins
+    // Legacy delegated admins managed strictly by verified super-admins
     match /app_admins/{adminKey} {
       allow get: if isVerifiedUser() && (
         isSuperAdmin() ||
@@ -535,16 +980,16 @@ service cloud.firestore {
 
     // Chat moderation bans (enforced on friend_requests & chats/*/messages)
     match /chat_bans/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(userId)
+      allow get: if isSignedIn() && (request.auth.uid == userId || isModerator());
+      allow list: if isModerator();
+      allow create, update: if isModerator() && isValidId(userId)
         && request.resource.data.keys().hasAll(['bannedBy', 'createdAt'])
         && request.resource.data.keys().hasOnly(['displayName', 'reason', 'bannedBy', 'createdAt'])
         && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60))
         && (!('reason' in request.resource.data) || (request.resource.data.reason is string && request.resource.data.reason.size() <= 240))
         && request.resource.data.bannedBy is string && request.resource.data.bannedBy.size() <= 150
         && request.resource.data.createdAt == request.time;
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isModerator() && isValidId(userId);
     }
 
     // Public global seasonal celebration settings (strictly writable only by verified admins)

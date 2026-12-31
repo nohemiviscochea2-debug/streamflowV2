@@ -200,13 +200,14 @@ function AdminRoute({
   return <>{children}</>;
 }
 
-function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
+function ApkGoogleBridgeScreen({ mode, state }: { mode: string; state?: string }) {
   const [status, setStatus] = useState<"idle" | "working" | "ready" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const [bridgeResult, setBridgeResult] = useState<{
     deepLink: string;
     code: string;
     email: string;
+    expiresInSeconds: number;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -214,7 +215,10 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
     try {
       setStatus("working");
       setError(null);
-      const res = await completeGoogleBridgeInWebBrowser();
+      const res = await completeGoogleBridgeInWebBrowser(
+        state,
+        mode === "link" ? "link" : "signin"
+      );
       setBridgeResult(res);
       setStatus("ready");
       setTimeout(() => {
@@ -278,7 +282,7 @@ function ApkGoogleBridgeScreen({ mode }: { mode: string }) {
                 Cuenta autorizada: {bridgeResult.email || "Google"}
               </p>
               <p className="text-[11px] text-zinc-400">
-                Si la app no se abrió sola, toca el botón o copia el código para pegarlo en la APK (ideal en Android TV).
+                Si la app no se abrió sola, toca el botón o copia el código temporal (válido por {Math.round((bridgeResult.expiresInSeconds || 120) / 60)} min, de un solo uso).
               </p>
             </div>
 
@@ -338,6 +342,7 @@ function AppRoutes({
     typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const apkAuthParam = urlParams?.get("apkAuth");
   const apkAuthMode = urlParams?.get("mode") || "signin";
+  const apkAuthState = urlParams?.get("state") || undefined;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -352,7 +357,7 @@ function AppRoutes({
   }, [navigate]);
 
   if (apkAuthParam === "google") {
-    return <ApkGoogleBridgeScreen mode={apkAuthMode} />;
+    return <ApkGoogleBridgeScreen mode={apkAuthMode} state={apkAuthState} />;
   }
 
   return (

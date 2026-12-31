@@ -10,6 +10,9 @@
     "start": "node server.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "desktop:build": "npx @tauri-apps/cli@2 build",
     "android:setup": "node scripts/configure-android.mjs",
     "android:sync": "npm run build && npx cap sync android"
   },

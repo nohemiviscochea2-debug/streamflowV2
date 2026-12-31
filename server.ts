@@ -3,9 +3,22 @@ import type { Request, Response } from "express";
 import cors from "cors";
 import path from "path";
 import crypto from "crypto";
+import fs from "fs";
 import { Readable } from "stream";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import {
+  AttemptLockoutTracker,
+  AuthBridgeStore,
+  RateLimiter,
+  SecurityEventLog,
+  extractBearerToken,
+  hashPinScrypt,
+  sanitizePlainText,
+  verifyFirebaseIdToken,
+  verifyPinScrypt,
+} from "./server/security.ts";
+import type { VerifiedFirebaseUser } from "./server/security.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,10 +26,160 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Load Firebase projectId safely from public client config or env (no secret keys)
+let FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
+if (!FIREBASE_PROJECT_ID) {
+  try {
+    const rawCfg = fs.readFileSync(path.resolve(__dirname, "firebase-applet-config.json"), "utf8");
+    const cfg = JSON.parse(rawCfg) as { projectId?: string };
+    FIREBASE_PROJECT_ID = String(cfg.projectId || "").trim();
+  } catch {
+    FIREBASE_PROJECT_ID = "";
+  }
+}
+
 // Ephemeral fallback ensures no static secret is hardcoded; set MEDIA_SIGNING_SECRET in production
 const SIGNING_SECRET =
   process.env.MEDIA_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
-const TOKEN_TTL_MS = 1000 * 60 * 30; // 30 minutes
+const TOKEN_TTL_MS = 1000 * 60 * 15; // 15 minutes (short-lived signed media URLs)
+
+const rateLimiter = new RateLimiter(5000);
+const authBridge = new AuthBridgeStore(2 * 60 * 1000, 1000);
+const securityLog = new SecurityEventLog(250);
+const pinLockout = new AttemptLockoutTracker(5, 15 * 60 * 1000);
+
+type AuthedRequest = Request & { firebaseUser?: VerifiedFirebaseUser };
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers["x-forwarded-for"];
+  if (typeof fwd === "string" && fwd.trim()) {
+    return fwd.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress || "unknown";
+}
+
+function applyRateLimit(
+  res: Response,
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  req: Request,
+  category: "rate_limit" | "media_token" = "rate_limit"
+): boolean {
+  const result = rateLimiter.consume(key, maxRequests, windowMs);
+  if (!result.allowed) {
+    res.setHeader("Retry-After", String(result.retryAfterSeconds));
+    securityLog.record({
+      severity: "warning",
+      category,
+      message: `Límite de solicitudes alcanzado en ${req.path}`,
+      ip: getClientIp(req),
+      path: req.path,
+    });
+    res.status(429).json({
+      error: "Demasiadas solicitudes. Espera unos segundos e inténtalo nuevamente.",
+      retryAfterSeconds: result.retryAfterSeconds,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function requireFirebaseAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: () => void
+): Promise<void> {
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    securityLog.record({
+      severity: "warning",
+      category: "auth_failed",
+      message: `Solicitud sin token de sesión en ${req.path}`,
+      ip: getClientIp(req),
+      path: req.path,
+    });
+    res.status(401).json({ error: "Inicia sesión para utilizar este servicio." });
+    return;
+  }
+  if (!FIREBASE_PROJECT_ID) {
+    res.status(503).json({ error: "Configuración de autenticación no disponible en el servidor." });
+    return;
+  }
+  const verified = await verifyFirebaseIdToken(token, { projectId: FIREBASE_PROJECT_ID });
+  if (!verified) {
+    securityLog.record({
+      severity: "warning",
+      category: "auth_failed",
+      message: `Token de sesión inválido o expirado en ${req.path}`,
+      ip: getClientIp(req),
+      path: req.path,
+    });
+    res.status(401).json({ error: "Tu sesión expiró o no es válida. Inicia sesión nuevamente." });
+    return;
+  }
+  req.firebaseUser = verified;
+  next();
+}
+
+async function optionalFirebaseAuth(
+  req: AuthedRequest,
+  _res: Response,
+  next: () => void
+): Promise<void> {
+  const token = extractBearerToken(req.headers.authorization);
+  if (token && FIREBASE_PROJECT_ID) {
+    const verified = await verifyFirebaseIdToken(token, { projectId: FIREBASE_PROJECT_ID }).catch(
+      () => null
+    );
+    if (verified) req.firebaseUser = verified;
+  }
+  next();
+}
+
+function hasElevatedClaim(user?: VerifiedFirebaseUser): boolean {
+  if (!user || !user.emailVerified) return false;
+  return user.role === "superadmin" || user.role === "admin" || user.role === "moderator";
+}
+
+function hasAdminClaim(user?: VerifiedFirebaseUser): boolean {
+  if (!user || !user.emailVerified) return false;
+  return user.role === "superadmin" || user.role === "admin";
+}
+
+async function safeFetchWithRedirects(
+  initialUrl: string,
+  init: RequestInit,
+  maxRedirects = 4
+): Promise<{ response: globalThis.Response; finalUrl: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const parsed = new URL(currentUrl);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      isPrivateOrBlockedHost(parsed.hostname)
+    ) {
+      throw new Error("BLOCKED_HOST");
+    }
+    const response = await fetch(currentUrl, { ...init, redirect: "manual" });
+    const status = response.status;
+    if (status >= 300 && status < 400) {
+      const location = response.headers.get("location");
+      try {
+        await response.body?.cancel();
+      } catch {
+        // ignore
+      }
+      if (!location || hop === maxRedirects) {
+        throw new Error("TOO_MANY_REDIRECTS");
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return { response, finalUrl: currentUrl };
+  }
+  throw new Error("TOO_MANY_REDIRECTS");
+}
 
 const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
   "https://streamflow.edgeone.dev",
@@ -153,23 +316,218 @@ function requireAllowedOrigin(req: Request, res: Response, next: () => void) {
 
 app.use("/api/ai", requireAllowedOrigin);
 app.use("/api/media", requireAllowedOrigin);
+app.use("/api/auth", requireAllowedOrigin);
+app.use("/api/adult", requireAllowedOrigin);
+app.use("/api/security", requireAllowedOrigin);
 
 // Security headers for iframe & privacy hardening
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   next();
 });
 
-// Basic health check
+// Basic health check (no secrets or internal topology leaked)
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({
     status: "ok",
-    service: "AuraCine Platform",
+    service: "StreamFlow 2.0",
     geminiConfigured: Boolean(
       process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "MY_GEMINI_API_KEY"
     ),
+    authVerificationConfigured: Boolean(FIREBASE_PROJECT_ID),
     timestamp: new Date().toISOString(),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Single-Use Opaque Auth Bridge for APK / Mobile / Android TV (No tokens in URL)
+// ---------------------------------------------------------------------------
+
+app.post(
+  "/api/auth/bridge/create",
+  requireFirebaseAuth,
+  (req: AuthedRequest, res: Response) => {
+    const ip = getClientIp(req);
+    if (!applyRateLimit(res, `bridge_create:${ip}`, 15, 60_000, req)) return;
+
+    const user = req.firebaseUser!;
+    const { idToken, accessToken, state, mode } = req.body || {};
+    const cleanState = typeof state === "string" ? state.trim() : "";
+    if (cleanState.length < 12 || cleanState.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(cleanState)) {
+      res.status(400).json({ error: "Estado de seguridad inválido para el enlace de sesión." });
+      return;
+    }
+
+    const cleanIdToken = typeof idToken === "string" && idToken.length <= 8192 ? idToken : undefined;
+    const cleanAccessToken =
+      typeof accessToken === "string" && accessToken.length <= 8192 ? accessToken : undefined;
+    if (!cleanIdToken && !cleanAccessToken) {
+      res.status(400).json({ error: "Falta credencial temporal de sesión." });
+      return;
+    }
+
+    const cleanMode: "signin" | "link" = mode === "link" ? "link" : "signin";
+    const { code, expiresInSeconds } = authBridge.create({
+      idToken: cleanIdToken,
+      accessToken: cleanAccessToken,
+      state: cleanState,
+      mode: cleanMode,
+      uid: user.uid,
+      email: user.email,
+    });
+
+    res.setHeader("Cache-Control", "no-store, private");
+    res.json({ code, expiresInSeconds, mode: cleanMode });
+  }
+);
+
+app.post("/api/auth/bridge/exchange", (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!applyRateLimit(res, `bridge_ex:${ip}`, 20, 60_000, req)) return;
+
+  const { code, state } = req.body || {};
+  const cleanCode = typeof code === "string" ? code.trim() : "";
+  const cleanState = typeof state === "string" ? state.trim() : "";
+
+  const result = authBridge.consume(cleanCode, cleanState);
+  if (!result.ok) {
+    securityLog.record({
+      severity: result.reason === "state_mismatch" ? "critical" : "warning",
+      category: "bridge_invalid",
+      message: `Intento inválido de intercambio de sesión (${result.reason})`,
+      ip,
+      path: req.path,
+    });
+    res.status(400).json({
+      error: "Código temporal inválido, expirado o ya utilizado. Solicita uno nuevo.",
+    });
+    return;
+  }
+
+  res.setHeader("Cache-Control", "no-store, private");
+  res.json({
+    ok: true,
+    idToken: result.record.idToken,
+    accessToken: result.record.accessToken,
+    mode: result.record.mode,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Server-Side PIN scrypt Hashing & Brute-Force Lockout
+// ---------------------------------------------------------------------------
+
+app.post("/api/adult/hash-pin", requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.firebaseUser!.uid;
+  if (!applyRateLimit(res, `pin_hash:${uid}`, 10, 60_000, req)) return;
+  const rawPin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
+  if (rawPin.length < 4 || rawPin.length > 64) {
+    res.status(400).json({ error: "El PIN debe tener entre 4 y 64 caracteres." });
+    return;
+  }
+  const pinHash = hashPinScrypt(rawPin);
+  res.setHeader("Cache-Control", "no-store, private");
+  res.json({ pinHash });
+});
+
+app.post("/api/adult/verify-pin", requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.firebaseUser!.uid;
+  if (!applyRateLimit(res, `pin_verify:${uid}`, 15, 60_000, req)) return;
+
+  const lockState = pinLockout.check(uid);
+  if (lockState.locked) {
+    securityLog.record({
+      severity: "warning",
+      category: "pin_lockout",
+      message: "Cuenta bloqueada temporalmente por intentos fallidos de PIN",
+      uid,
+      ip: getClientIp(req),
+      path: req.path,
+    });
+    res.status(429).json({
+      valid: false,
+      locked: true,
+      retryAfterSeconds: lockState.retryAfterSeconds,
+      error: `Demasiados intentos fallidos. Espera ${Math.ceil(lockState.retryAfterSeconds / 60)} min.`,
+    });
+    return;
+  }
+
+  const rawPin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
+  const storedHash = typeof req.body?.storedHash === "string" ? req.body.storedHash.trim() : "";
+  if (!rawPin || !storedHash) {
+    res.status(400).json({ valid: false, error: "Datos incompletos para verificar el PIN." });
+    return;
+  }
+
+  const valid = verifyPinScrypt(rawPin, storedHash);
+  if (!valid) {
+    const failure = pinLockout.recordFailure(uid);
+    if (failure.locked) {
+      securityLog.record({
+        severity: "critical",
+        category: "pin_lockout",
+        message: "Bloqueo de 15 minutos activado por fuerza bruta en PIN",
+        uid,
+        ip: getClientIp(req),
+        path: req.path,
+      });
+    }
+    res.json({
+      valid: false,
+      locked: failure.locked,
+      retryAfterSeconds: failure.retryAfterSeconds,
+      remainingAttempts: pinLockout.check(uid).remainingAttempts,
+    });
+    return;
+  }
+
+  pinLockout.clear(uid);
+  res.json({ valid: true, locked: false });
+});
+
+// ---------------------------------------------------------------------------
+// Security Alerts (Verified Admins Only — Custom Claims or Trusted Session)
+// ---------------------------------------------------------------------------
+
+app.get("/api/security/alerts", requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.firebaseUser!;
+  // Strictly check verified custom claims in backend; never trust client body
+  if (!hasAdminClaim(user)) {
+    securityLog.record({
+      severity: "warning",
+      category: "admin_access",
+      message: "Intento de leer alertas de seguridad sin claim administrativo verificado",
+      uid: user.uid,
+      ip: getClientIp(req),
+      path: req.path,
+    });
+    res.status(403).json({
+      error: "Se requiere un token con permiso administrativo verificado (Custom Claim).",
+      requiresCustomClaims: true,
+    });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store, private");
+  res.json({
+    summary: securityLog.summary(),
+    alerts: securityLog.list(100),
+    claimsVerified: true,
+    role: user.role,
+  });
+});
+
+app.get("/api/auth/me", requireFirebaseAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.firebaseUser!;
+  res.setHeader("Cache-Control", "no-store, private");
+  res.json({
+    uid: user.uid,
+    emailVerified: user.emailVerified,
+    role: user.role,
+    hasElevatedClaim: hasElevatedClaim(user),
+    hasAdminClaim: hasAdminClaim(user),
   });
 });
 
@@ -408,7 +766,7 @@ async function probeIsHtmlOrUnavailable(url: string): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    const res = await fetch(url, {
+    const { response: res } = await safeFetchWithRedirects(url, {
       method: "GET",
       headers: {
         "User-Agent":
@@ -416,7 +774,6 @@ async function probeIsHtmlOrUnavailable(url: string): Promise<boolean> {
         Range: "bytes=0-0",
         Accept: "*/*",
       },
-      redirect: "follow",
       signal: controller.signal,
     });
     const ct = (res.headers.get("content-type") || "").toLowerCase();
@@ -436,7 +793,12 @@ async function probeIsHtmlOrUnavailable(url: string): Promise<boolean> {
   }
 }
 
-function signMediaToken(payload: { url: string; mediaType: "video" | "audio"; exp: number }): string {
+function signMediaToken(payload: {
+  url: string;
+  mediaType: "video" | "audio";
+  uid: string;
+  exp: number;
+}): string {
   const data = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto.createHmac("sha256", SIGNING_SECRET).update(data).digest("base64url");
   return `${data}.${sig}`;
@@ -444,7 +806,7 @@ function signMediaToken(payload: { url: string; mediaType: "video" | "audio"; ex
 
 function verifyMediaToken(
   token: string
-): { url: string; mediaType: "video" | "audio"; exp: number } | null {
+): { url: string; mediaType: "video" | "audio"; uid: string; exp: number } | null {
   if (!token || !token.includes(".")) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -459,7 +821,13 @@ function verifyMediaToken(
 
   try {
     const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
-    if (!parsed?.url || typeof parsed.exp !== "number" || Date.now() > parsed.exp) {
+    if (
+      !parsed?.url ||
+      typeof parsed.uid !== "string" ||
+      !parsed.uid ||
+      typeof parsed.exp !== "number" ||
+      Date.now() > parsed.exp
+    ) {
       return null;
     }
     const parsedUrl = new URL(parsed.url);
@@ -475,17 +843,28 @@ function verifyMediaToken(
   }
 }
 
-app.post("/api/media/token", async (req: Request, res: Response) => {
+app.post("/api/media/token", requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.firebaseUser!;
+  if (!applyRateLimit(res, `media_tok:${user.uid}`, 25, 60_000, req, "media_token")) return;
+
   const { url, mediaType } = req.body || {};
   const kind: "video" | "audio" = mediaType === "audio" ? "audio" : "video";
 
-  if (!url || typeof url !== "string" || url.trim().length === 0) {
-    res.status(400).json({ error: "URL requerida" });
+  if (!url || typeof url !== "string" || url.trim().length === 0 || url.length > 4096) {
+    res.status(400).json({ error: "URL requerida y válida" });
     return;
   }
 
   const normalized = normalizeServerSource(url, kind);
   if (!normalized) {
+    securityLog.record({
+      severity: "warning",
+      category: "blocked_url",
+      message: "Se bloqueó una solicitud de token multimedia hacia un destino no permitido",
+      uid: user.uid,
+      ip: getClientIp(req),
+      path: req.path,
+    });
     res.status(400).json({ error: "Enlace de medio no válido o bloqueado por seguridad" });
     return;
   }
@@ -522,9 +901,11 @@ app.post("/api/media/token", async (req: Request, res: Response) => {
   const token = signMediaToken({
     url: normalized.targetUrl,
     mediaType: kind,
+    uid: user.uid,
     exp: Date.now() + TOKEN_TTL_MS,
   });
 
+  res.setHeader("Cache-Control", "no-store, private");
   res.json({
     mode: "stream",
     streamUrl: `/api/media/stream?token=${encodeURIComponent(token)}`,
@@ -535,10 +916,20 @@ app.post("/api/media/token", async (req: Request, res: Response) => {
 });
 
 app.get("/api/media/stream", async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!applyRateLimit(res, `media_stream:${ip}`, 120, 60_000, req)) return;
+
   const token = typeof req.query.token === "string" ? req.query.token : "";
   const verified = verifyMediaToken(token);
 
   if (!verified) {
+    securityLog.record({
+      severity: "warning",
+      category: "media_token",
+      message: "Intento de acceso a /api/media/stream con token expirado o alterado",
+      ip,
+      path: req.path,
+    });
     res.status(403).json({ error: "Enlace temporal expirado o inválido" });
     return;
   }
@@ -575,10 +966,9 @@ app.get("/api/media/stream", async (req: Request, res: Response) => {
       headers["Range"] = String(req.headers.range);
     }
 
-    const upstream = await fetch(verified.url, {
+    const { response: upstream } = await safeFetchWithRedirects(verified.url, {
       method: "GET",
       headers,
-      redirect: "follow",
       signal: controller.signal,
     });
     clearTimeout(connectTimeout);
@@ -671,7 +1061,10 @@ app.get("/api/media/stream", async (req: Request, res: Response) => {
 // SSRF-Safe Broken Link Checker for Admin Panel
 // ---------------------------------------------------------------------------
 
-app.post("/api/media/check-link", async (req: Request, res: Response) => {
+app.post("/api/media/check-link", requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+  const user = req.firebaseUser!;
+  if (!applyRateLimit(res, `check_link:${user.uid}`, 20, 60_000, req)) return;
+
   const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "";
   const mediaType: "video" | "audio" | "image" =
     req.body?.mediaType === "audio"
@@ -1454,12 +1847,18 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
   });
 });
 
-app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
-  const { query: userQuery, catalog } = req.body || {};
-  if (!userQuery || !String(userQuery).trim()) {
-    res.status(400).json({ error: "Escribe qué te gustaría ver o escuchar." });
-    return;
-  }
+app.post(
+  "/api/ai/recommendations",
+  optionalFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const rateKey = req.firebaseUser?.uid ? `ai_rec:${req.firebaseUser.uid}` : `ai_rec_ip:${getClientIp(req)}`;
+    if (!applyRateLimit(res, rateKey, 15, 60_000, req)) return;
+
+    const { query: userQuery, catalog } = req.body || {};
+    if (!userQuery || !String(userQuery).trim()) {
+      res.status(400).json({ error: "Escribe qué te gustaría ver o escuchar." });
+      return;
+    }
 
   const queryClean = String(userQuery).trim().slice(0, 240);
   const catalogItems = Array.isArray(catalog) ? catalog.slice(0, 140) : [];
@@ -1560,6 +1959,309 @@ app.post("/api/ai/recommendations", async (req: Request, res: Response) => {
     },
   });
 });
+
+// StreamFlow 2.0: Personalized Gemini Discovery + Per-Item Explanations (server-only key)
+app.post(
+  "/api/ai/discover",
+  optionalFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const rateKey = req.firebaseUser?.uid
+      ? `ai_disc:${req.firebaseUser.uid}`
+      : `ai_disc_ip:${getClientIp(req)}`;
+    if (!applyRateLimit(res, rateKey, 12, 60_000, req)) return;
+
+    const {
+      favoriteGenres = [],
+      excludedGenres = [],
+      preferredType = "all",
+      historyTitles = [],
+      mood = "",
+      catalog = [],
+    } = req.body || {};
+
+    const cleanGenres = Array.isArray(favoriteGenres)
+      ? favoriteGenres.map((g) => sanitizePlainText(g, 40)).filter(Boolean).slice(0, 10)
+      : [];
+    const cleanExcluded = Array.isArray(excludedGenres)
+      ? excludedGenres.map((g) => sanitizePlainText(g, 40)).filter(Boolean).slice(0, 10)
+      : [];
+    const cleanHistory = Array.isArray(historyTitles)
+      ? historyTitles.map((t) => sanitizePlainText(t, 80)).filter(Boolean).slice(0, 12)
+      : [];
+    const cleanMood = sanitizePlainText(mood, 200);
+    const catalogItems = Array.isArray(catalog) ? catalog.slice(0, 120) : [];
+
+    if (catalogItems.length === 0) {
+      res.json({
+        success: true,
+        source: "catalog-empty",
+        data: { summary: "Agrega títulos al catálogo para generar recomendaciones.", recommendations: [] },
+      });
+      return;
+    }
+
+    const ai = getSharedGeminiClient();
+    if (ai) {
+      try {
+        const compactCatalog = catalogItems.map((c: any) => ({
+          id: sanitizePlainText(c.id, 128),
+          title: sanitizePlainText(c.title, 120),
+          category: sanitizePlainText(c.category, 60),
+          type: sanitizePlainText(c.type, 20),
+          year: sanitizePlainText(c.year, 10),
+          tags: Array.isArray(c.tags)
+            ? c.tags.map((t: unknown) => sanitizePlainText(t, 30)).slice(0, 6)
+            : [],
+          description: sanitizePlainText(c.description, 160),
+        }));
+
+        const interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction:
+            "Eres el asistente de descubrimiento personalizado de StreamFlow 2.0. Recomienda hasta 8 títulos del catálogo real según los géneros favoritos, historial y estado de ánimo, respetando los géneros excluidos y el tipo preferido. Para cada título da una explicación breve y honesta en español de por qué encaja. Devuelve SOLO IDs exactos presentes en el catálogo.",
+          input: JSON.stringify({
+            favoriteGenres: cleanGenres,
+            excludedGenres: cleanExcluded,
+            preferredType,
+            historyTitles: cleanHistory,
+            mood: cleanMood,
+            catalog: compactCatalog,
+          }),
+          store: false,
+          generation_config: { thinking_level: "medium" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                summary: { type: "string" },
+                recommendations: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      reason: { type: "string" },
+                      matchTag: { type: "string" },
+                    },
+                    required: ["id", "reason"],
+                  },
+                },
+              },
+              required: ["summary", "recommendations"],
+            },
+          },
+        });
+
+        const parsed = extractJsonObject(interaction.output_text || "") || {};
+        const validIds = new Set(compactCatalog.map((c) => c.id));
+        const recs = Array.isArray(parsed.recommendations)
+          ? parsed.recommendations
+              .filter((r: any) => r && typeof r.id === "string" && validIds.has(r.id))
+              .slice(0, 8)
+              .map((r: any) => ({
+                id: r.id,
+                reason: sanitizePlainText(r.reason, 240),
+                matchTag: sanitizePlainText(r.matchTag || "Recomendado", 40),
+              }))
+          : [];
+
+        res.json({
+          success: true,
+          source: "gemini-helium",
+          data: {
+            summary: sanitizePlainText(
+              parsed.summary || "Selección personalizada preparada para tu perfil.",
+              300
+            ),
+            recommendations: recs,
+          },
+        });
+        return;
+      } catch (err: any) {
+        console.warn("[StreamFlow Server] Gemini discover fallback:", err?.message);
+      }
+    }
+
+    // Deterministic transparent fallback based on real profile preferences
+    const excludedNorm = cleanExcluded.map((g) => normalizeServerText(g));
+    const favNorm = cleanGenres.map((g) => normalizeServerText(g));
+    const moodTokens = normalizeServerText(cleanMood)
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
+    const scored = catalogItems
+      .filter((c: any) => {
+        const hay = normalizeServerText(`${c.category} ${(c.tags || []).join(" ")}`);
+        if (excludedNorm.some((ex) => ex && hay.includes(ex))) return false;
+        if (preferredType === "anime") return normalizeServerText(c.category).includes("anime");
+        if (preferredType === "dorama") return normalizeServerText(c.category).includes("dorama");
+        if (preferredType === "movie" || preferredType === "series" || preferredType === "music") {
+          return c.type === preferredType;
+        }
+        return true;
+      })
+      .map((c: any) => {
+        const hay = normalizeServerText(
+          `${c.title} ${c.category} ${(c.tags || []).join(" ")} ${c.description || ""}`
+        );
+        const matchedGenres = favNorm.filter((g) => g && hay.includes(g));
+        const matchedMood = moodTokens.filter((m) => hay.includes(m));
+        const score = matchedGenres.length * 4 + matchedMood.length * 3 + (c.isFeatured ? 1 : 0);
+        return { item: c, score, matchedGenres, matchedMood };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8);
+
+    res.json({
+      success: true,
+      source: "profile-match",
+      data: {
+        summary:
+          cleanGenres.length > 0
+            ? `Selección creada con tus géneros favoritos (${cleanGenres.slice(0, 4).join(", ")}).`
+            : "Destacados actuales del catálogo de StreamFlow para tu perfil.",
+        recommendations: scored.map((s) => ({
+          id: String(s.item.id),
+          reason:
+            s.matchedGenres.length > 0
+              ? `Coincide con tu interés en ${s.matchedGenres.slice(0, 2).join(" y ")}.`
+              : s.matchedMood.length > 0
+              ? `Encaja con tu búsqueda de "${s.matchedMood.slice(0, 2).join(" ")}".`
+              : `Destacado en ${sanitizePlainText(s.item.category || "StreamFlow", 40)}.`,
+          matchTag: sanitizePlainText(s.item.category || "Destacado", 40),
+        })),
+      },
+    });
+  }
+);
+
+app.post(
+  "/api/ai/assistant",
+  optionalFirebaseAuth,
+  async (req: AuthedRequest, res: Response) => {
+    const rateKey = req.firebaseUser?.uid
+      ? `ai_asst:${req.firebaseUser.uid}`
+      : `ai_asst_ip:${getClientIp(req)}`;
+    if (!applyRateLimit(res, rateKey, 15, 60_000, req)) return;
+
+    const message = sanitizePlainText(req.body?.message, 400);
+    const catalogItems = Array.isArray(req.body?.catalog) ? req.body.catalog.slice(0, 120) : [];
+    const favoriteGenres = Array.isArray(req.body?.favoriteGenres)
+      ? req.body.favoriteGenres.map((g: unknown) => sanitizePlainText(g, 30)).slice(0, 8)
+      : [];
+
+    if (!message) {
+      res.status(400).json({ error: "Escribe una pregunta o lo que deseas encontrar." });
+      return;
+    }
+
+    const ai = getSharedGeminiClient();
+    if (ai && catalogItems.length > 0) {
+      try {
+        const compactCatalog = catalogItems.map((c: any) => ({
+          id: sanitizePlainText(c.id, 128),
+          title: sanitizePlainText(c.title, 120),
+          category: sanitizePlainText(c.category, 60),
+          type: sanitizePlainText(c.type, 20),
+          year: sanitizePlainText(c.year, 10),
+          tags: Array.isArray(c.tags)
+            ? c.tags.map((t: unknown) => sanitizePlainText(t, 30)).slice(0, 5)
+            : [],
+          description: sanitizePlainText(c.description, 120),
+        }));
+
+        const interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction:
+            "Eres el asistente de contenido de StreamFlow 2.0. Ayuda en español de forma concisa y útil a descubrir películas, series, anime, doramas y música dentro del catálogo proporcionado. Nunca inventes títulos fuera del catálogo al devolver itemIds.",
+          input: JSON.stringify({ message, favoriteGenres, catalog: compactCatalog }),
+          store: false,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                reply: { type: "string" },
+                items: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      reason: { type: "string" },
+                    },
+                    required: ["id", "reason"],
+                  },
+                },
+              },
+              required: ["reply", "items"],
+            },
+          },
+        });
+
+        const parsed = extractJsonObject(interaction.output_text || "") || {};
+        const validIds = new Set(compactCatalog.map((c: any) => c.id));
+        const items = Array.isArray(parsed.items)
+          ? parsed.items
+              .filter((x: any) => x && typeof x.id === "string" && validIds.has(x.id))
+              .slice(0, 6)
+              .map((x: any) => ({ id: x.id, reason: sanitizePlainText(x.reason, 180) }))
+          : [];
+
+        res.json({
+          success: true,
+          source: "gemini-helium",
+          data: {
+            reply: sanitizePlainText(
+              parsed.reply || "Aquí tienes algunas opciones que encajan con tu consulta.",
+              500
+            ),
+            items,
+          },
+        });
+        return;
+      } catch (err: any) {
+        console.warn("[StreamFlow Server] Gemini assistant fallback:", err?.message);
+      }
+    }
+
+    const qNorm = normalizeServerText(message);
+    const words = qNorm.split(/\s+/).filter((w) => w.length >= 3);
+    const matched = catalogItems
+      .map((c: any) => {
+        const hay = normalizeServerText(
+          `${c.title} ${c.category} ${(c.tags || []).join(" ")} ${c.description || ""}`
+        );
+        const hits = words.filter((w) => hay.includes(w));
+        return { c, hits };
+      })
+      .filter((x: any) => x.hits.length > 0)
+      .sort((a: any, b: any) => b.hits.length - a.hits.length)
+      .slice(0, 6);
+
+    res.json({
+      success: true,
+      source: "catalog-assistant",
+      data: {
+        reply:
+          matched.length > 0
+            ? `Encontré ${matched.length} opciones dentro de StreamFlow relacionadas con tu búsqueda.`
+            : "No hubo coincidencias exactas en el catálogo local; prueba con otro género o título.",
+        items: matched.map((m: any) => ({
+          id: String(m.c.id),
+          reason: `Coincide con "${m.hits.slice(0, 2).join(", ")}" en ${sanitizePlainText(
+            m.c.category || "catálogo",
+            40
+          )}.`,
+        })),
+      },
+    });
+  }
+);
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";

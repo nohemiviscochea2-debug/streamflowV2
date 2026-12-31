@@ -82,39 +82,156 @@ export function invalidateDelegatedAdminCache(email?: string | null): void {
   }
 }
 
+export type ResolvedRoleTier = "superadmin" | "admin" | "moderator" | "user";
+
+export async function getCurrentUserRole(forceRefresh = false): Promise<{
+  role: ResolvedRoleTier;
+  isSuperAdmin: boolean;
+  isAdmin: boolean;
+  isModerator: boolean;
+  isDelegatedAdmin: boolean;
+  source: "custom_claim" | "firestore_role" | "legacy_admin" | "bootstrap" | "none";
+}> {
+  const user = auth.currentUser;
+  const email = user?.email?.trim().toLowerCase() || "";
+  if (!user) {
+    return {
+      role: "user",
+      isSuperAdmin: false,
+      isAdmin: false,
+      isModerator: false,
+      isDelegatedAdmin: false,
+      source: "none",
+    };
+  }
+
+  // 1. Custom Claims (highest trust — issued only by backend/Admin SDK)
+  try {
+    const tokenResult = await user.getIdTokenResult(forceRefresh);
+    const claims = tokenResult.claims;
+    const rawRole = typeof claims.role === "string" ? claims.role.toLowerCase() : "";
+    if (claims.superadmin === true || rawRole === "superadmin") {
+      return {
+        role: "superadmin",
+        isSuperAdmin: true,
+        isAdmin: true,
+        isModerator: true,
+        isDelegatedAdmin: false,
+        source: "custom_claim",
+      };
+    }
+    if (claims.admin === true || rawRole === "admin") {
+      return {
+        role: "admin",
+        isSuperAdmin: false,
+        isAdmin: true,
+        isModerator: true,
+        isDelegatedAdmin: true,
+        source: "custom_claim",
+      };
+    }
+    if (claims.moderator === true || rawRole === "moderator") {
+      return {
+        role: "moderator",
+        isSuperAdmin: false,
+        isAdmin: false,
+        isModerator: true,
+        isDelegatedAdmin: false,
+        source: "custom_claim",
+      };
+    }
+  } catch {
+    // Fall through to Firestore role lookup
+  }
+
+  // 2. Protected /app_roles/{uid} (immutable by non-superadmins via firestore.rules)
+  try {
+    const roleSnap = await getDoc(doc(db, "app_roles", user.uid));
+    if (roleSnap.exists()) {
+      const r = String(roleSnap.data()?.role || "").toLowerCase();
+      if (r === "superadmin") {
+        return { role: "superadmin", isSuperAdmin: true, isAdmin: true, isModerator: true, isDelegatedAdmin: false, source: "firestore_role" };
+      }
+      if (r === "admin") {
+        return { role: "admin", isSuperAdmin: false, isAdmin: true, isModerator: true, isDelegatedAdmin: true, source: "firestore_role" };
+      }
+      if (r === "moderator") {
+        return { role: "moderator", isSuperAdmin: false, isAdmin: false, isModerator: true, isDelegatedAdmin: false, source: "firestore_role" };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Bootstrap superadmin accounts for Starter Tier transition (rules enforce email_verified == true)
+  if (email && isSuperAdminEmail(email)) {
+    return {
+      role: "superadmin",
+      isSuperAdmin: true,
+      isAdmin: true,
+      isModerator: true,
+      isDelegatedAdmin: false,
+      source: "bootstrap",
+    };
+  }
+
+  // 4. Legacy /app_admins lookup
+  const key = adminKeyFromEmail(email);
+  if (key) {
+    const cached = delegatedAdminCache.get(key);
+    if (!forceRefresh && cached && Date.now() - cached.checkedAt < 60_000) {
+      return {
+        role: cached.value ? "admin" : "user",
+        isSuperAdmin: false,
+        isAdmin: cached.value,
+        isModerator: cached.value,
+        isDelegatedAdmin: cached.value,
+        source: cached.value ? "legacy_admin" : "none",
+      };
+    }
+
+    try {
+      const snap = await getDoc(doc(db, "app_admins", key));
+      const exists = snap.exists();
+      delegatedAdminCache.set(key, { value: exists, checkedAt: Date.now() });
+      return {
+        role: exists ? "admin" : "user",
+        isSuperAdmin: false,
+        isAdmin: exists,
+        isModerator: exists,
+        isDelegatedAdmin: exists,
+        source: exists ? "legacy_admin" : "none",
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    role: "user",
+    isSuperAdmin: false,
+    isAdmin: false,
+    isModerator: false,
+    isDelegatedAdmin: false,
+    source: "none",
+  };
+}
+
 export async function checkIsCurrentUserAdmin(forceRefresh = false): Promise<{
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isDelegatedAdmin: boolean;
+  isModerator?: boolean;
+  role?: ResolvedRoleTier;
 }> {
-  const user = auth.currentUser;
-  const email = user?.email?.trim().toLowerCase() || "";
-  if (!user || !email) {
-    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
-  }
-
-  if (isSuperAdminEmail(email)) {
-    return { isAdmin: true, isSuperAdmin: true, isDelegatedAdmin: false };
-  }
-
-  const key = adminKeyFromEmail(email);
-  if (!key) {
-    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
-  }
-
-  const cached = delegatedAdminCache.get(key);
-  if (!forceRefresh && cached && Date.now() - cached.checkedAt < 60_000) {
-    return { isAdmin: cached.value, isSuperAdmin: false, isDelegatedAdmin: cached.value };
-  }
-
-  try {
-    const snap = await getDoc(doc(db, "app_admins", key));
-    const exists = snap.exists();
-    delegatedAdminCache.set(key, { value: exists, checkedAt: Date.now() });
-    return { isAdmin: exists, isSuperAdmin: false, isDelegatedAdmin: exists };
-  } catch {
-    return { isAdmin: false, isSuperAdmin: false, isDelegatedAdmin: false };
-  }
+  const resolved = await getCurrentUserRole(forceRefresh);
+  return {
+    isAdmin: resolved.isAdmin,
+    isSuperAdmin: resolved.isSuperAdmin,
+    isDelegatedAdmin: resolved.isDelegatedAdmin,
+    isModerator: resolved.isModerator,
+    role: resolved.role,
+  };
 }
 
 export interface AdminPermissionDiagnostic {

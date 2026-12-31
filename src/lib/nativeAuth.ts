@@ -12,51 +12,133 @@ import {
   UserCredential,
 } from "firebase/auth";
 import { auth, googleProvider } from "@/src/lib/firebase";
-import { getApiBaseUrl, isNativePlatform } from "@/src/lib/apiConfig";
+import { apiUrl, getApiBaseUrl, isNativePlatform } from "@/src/lib/apiConfig";
 
 export type ApkAuthMode = "signin" | "link";
 
-function parseDeepLinkUrl(urlString: string): { idToken?: string; accessToken?: string; error?: string } | null {
+const BRIDGE_STATE_KEY = "streamflow_oauth_bridge_state";
+
+function generateOpaqueState(): string {
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
+}
+
+function savePendingBridgeState(state: string): void {
+  try {
+    sessionStorage.setItem(BRIDGE_STATE_KEY, JSON.stringify({ state, at: Date.now() }));
+  } catch {
+    // ignore
+  }
+}
+
+function readPendingBridgeState(): string {
+  try {
+    const raw = sessionStorage.getItem(BRIDGE_STATE_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as { state?: string; at?: number };
+    if (!parsed?.state || !parsed.at || Date.now() - parsed.at > 5 * 60 * 1000) {
+      sessionStorage.removeItem(BRIDGE_STATE_KEY);
+      return "";
+    }
+    return parsed.state;
+  } catch {
+    return "";
+  }
+}
+
+function clearPendingBridgeState(): void {
+  try {
+    sessionStorage.removeItem(BRIDGE_STATE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Parses a deep link carrying ONLY a single-use opaque bridge code & CSRF state.
+ * Never accepts raw accessToken or idToken inside URLs.
+ */
+export function parseBridgeDeepLink(
+  urlString: string
+): { code?: string; state?: string; error?: string } | null {
   try {
     if (!urlString.startsWith("com.auracine.app://auth")) return null;
     const normalized = urlString.replace("com.auracine.app://auth", "https://auracine.local/auth");
     const url = new URL(normalized);
-    const idToken = url.searchParams.get("idToken") || undefined;
-    const accessToken = url.searchParams.get("accessToken") || undefined;
+    // Explicitly ignore any raw token query parameters if injected
+    const code = url.searchParams.get("code") || undefined;
+    const state = url.searchParams.get("state") || undefined;
     const error = url.searchParams.get("error") || undefined;
-    return { idToken, accessToken, error };
+    if (!code && !error) return null;
+    return { code, state, error };
   } catch {
     return null;
   }
 }
 
-export function encodeApkAuthCode(idToken?: string, accessToken?: string): string {
-  const payload = JSON.stringify({ idToken: idToken || "", accessToken: accessToken || "" });
-  const encoded = btoa(unescape(encodeURIComponent(payload)));
-  return `AC1:${encoded}`;
-}
+/**
+ * Exchanges a single-use opaque bridge code (`SFB-...`) via server POST with CSRF state verification.
+ * Tokens are never transmitted in URLs or stored in localStorage.
+ */
+export async function exchangeApkBridgeCode(
+  rawCodeInput: string,
+  stateOverride?: string
+): Promise<{ idToken?: string; accessToken?: string; mode?: ApkAuthMode }> {
+  const trimmed = rawCodeInput.trim();
+  if (!trimmed) {
+    throw new Error("Ingresa el código temporal de sesión.");
+  }
 
-export function decodeApkAuthCode(rawInput: string): { idToken?: string; accessToken?: string } | null {
-  const trimmed = rawInput.trim();
-  if (!trimmed) return null;
+  let code = trimmed;
+  let state = stateOverride || readPendingBridgeState();
+
   if (trimmed.startsWith("com.auracine.app://auth")) {
-    const parsed = parseDeepLinkUrl(trimmed);
-    if (parsed && (parsed.idToken || parsed.accessToken)) return parsed;
-  }
-  const b64 = trimmed.startsWith("AC1:") ? trimmed.slice(4).trim() : trimmed;
-  try {
-    const json = decodeURIComponent(escape(atob(b64)));
-    const data = JSON.parse(json) as { idToken?: string; accessToken?: string };
-    if (data && (data.idToken || data.accessToken)) {
-      return data;
+    const parsed = parseBridgeDeepLink(trimmed);
+    if (!parsed?.code) {
+      throw new Error("El enlace no contiene un código temporal válido.");
     }
-  } catch {
-    // Also support pasting raw Google JWT idToken directly
-    if (trimmed.split(".").length === 3 && trimmed.length > 80) {
-      return { idToken: trimmed };
-    }
+    code = parsed.code;
+    state = parsed.state || state;
   }
-  return null;
+
+  if (!code.startsWith("SFB-")) {
+    throw new Error(
+      "Formato de código no válido o antiguo. Por seguridad utiliza únicamente el código temporal generado por StreamFlow."
+    );
+  }
+  if (!state) {
+    throw new Error("Estado de verificación OAuth expirado. Inicia el flujo nuevamente desde la app.");
+  }
+
+  const res = await fetch(apiUrl("/api/auth/bridge/exchange"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, state }),
+  });
+
+  clearPendingBridgeState();
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || "Código temporal inválido, expirado o ya utilizado.");
+  }
+
+  const data = (await res.json()) as {
+    ok?: boolean;
+    idToken?: string;
+    accessToken?: string;
+    mode?: ApkAuthMode;
+  };
+  if (!data.idToken && !data.accessToken) {
+    throw new Error("El servidor no devolvió credenciales temporales válidas.");
+  }
+  return data;
 }
 
 export async function applyGoogleTokensToSession(
@@ -83,7 +165,6 @@ export async function signInOrLinkWithGoogleSmart(
   mode: ApkAuthMode = "signin",
   onAwaitingApkBrowser?: () => void
 ): Promise<{ status: "signed_in" | "awaiting_browser"; userCredential?: UserCredential }> {
-  // Standard Web / Desktop browser flow
   if (!isNativePlatform()) {
     if (mode === "link" && auth.currentUser) {
       const res = await linkWithPopup(auth.currentUser, googleProvider);
@@ -97,9 +178,11 @@ export async function signInOrLinkWithGoogleSmart(
     return { status: "signed_in", userCredential: res };
   }
 
-  // Capacitor Android (Phone, Tablet & Android TV): System Browser OAuth Bridge -> Deep link back
+  // Capacitor Android: pass ONLY opaque CSRF state to system browser (zero tokens in URL)
+  const state = generateOpaqueState();
+  savePendingBridgeState(state);
   const baseUrl = getApiBaseUrl() || "https://streamflow.edgeone.dev";
-  const bridgeUrl = `${baseUrl}/?apkAuth=google&mode=${mode}`;
+  const bridgeUrl = `${baseUrl}/?apkAuth=google&mode=${mode}&state=${encodeURIComponent(state)}`;
 
   onAwaitingApkBrowser?.();
 
@@ -122,7 +205,7 @@ export async function signInOrLinkWithGoogleSmart(
     }, 120000);
 
     CapApp.addListener("appUrlOpen", async ({ url }) => {
-      const parsed = parseDeepLinkUrl(url);
+      const parsed = parseBridgeDeepLink(url);
       if (!parsed || settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -130,12 +213,19 @@ export async function signInOrLinkWithGoogleSmart(
       Browser.close().catch(() => {});
 
       if (parsed.error) {
-        reject(new Error(parsed.error));
+        clearPendingBridgeState();
+        reject(new Error("Autorización cancelada o rechazada."));
         return;
       }
 
       try {
-        const res = await applyGoogleTokensToSession(parsed, mode);
+        if (!parsed.code) throw new Error("Falta código de intercambio.");
+        const expectedState = readPendingBridgeState();
+        if (!expectedState || parsed.state !== expectedState) {
+          throw new Error("Error de validación de seguridad (state mismatch).");
+        }
+        const exchanged = await exchangeApkBridgeCode(parsed.code, expectedState);
+        const res = await applyGoogleTokensToSession(exchanged, mode);
         resolve({ status: "signed_in", userCredential: res });
       } catch (err) {
         reject(err);
@@ -145,7 +235,6 @@ export async function signInOrLinkWithGoogleSmart(
     });
 
     Browser.addListener("browserFinished", () => {
-      // Give appUrlOpen 1200ms in case user redirected right as browser closed
       setTimeout(() => {
         if (!settled) {
           settled = true;
@@ -190,25 +279,55 @@ export async function registerWithEmailSmart(
   return cred;
 }
 
-export async function completeGoogleBridgeInWebBrowser(): Promise<{
+/**
+ * Browser side of APK OAuth bridge: signs in via popup, sends tokens directly to backend
+ * over HTTPS POST to mint a single-use 2-minute opaque code, and returns ONLY that code.
+ */
+export async function completeGoogleBridgeInWebBrowser(
+  incomingState?: string,
+  mode: ApkAuthMode = "signin"
+): Promise<{
   deepLink: string;
   code: string;
   email: string;
+  expiresInSeconds: number;
 }> {
+  const state =
+    incomingState && /^[a-zA-Z0-9_-]{12,128}$/.test(incomingState)
+      ? incomingState
+      : generateOpaqueState();
+
   const result = await signInWithPopup(auth, googleProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const idToken = credential?.idToken || "";
   const accessToken = credential?.accessToken || "";
+  const firebaseIdToken = await result.user.getIdToken(true);
+
   if (!idToken && !accessToken) {
-    throw new Error("No se pudieron obtener los tokens de Google.");
+    throw new Error("No se pudieron obtener las credenciales temporales de Google.");
   }
-  const params = new URLSearchParams();
-  if (idToken) params.set("idToken", idToken);
-  if (accessToken) params.set("accessToken", accessToken);
+
+  const res = await fetch(apiUrl("/api/auth/bridge/create"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${firebaseIdToken}`,
+    },
+    body: JSON.stringify({ idToken, accessToken, state, mode }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "No se pudo generar el código temporal de sesión.");
+  }
+
+  const payload = (await res.json()) as { code: string; expiresInSeconds: number };
+  const params = new URLSearchParams({ code: payload.code, state });
 
   return {
     deepLink: `com.auracine.app://auth?${params.toString()}`,
-    code: encodeApkAuthCode(idToken, accessToken),
+    code: payload.code,
     email: result.user.email || "",
+    expiresInSeconds: payload.expiresInSeconds || 120,
   };
 }

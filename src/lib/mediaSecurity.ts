@@ -67,9 +67,17 @@ export async function resolveSecureMediaSource(
       : undefined;
 
   try {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    } else {
+      // Guest / offline fallback uses safe local parser without hitting protected token endpoint
+      throw new Error("AUTH_REQUIRED");
+    }
     const res = await fetch(apiUrl("/api/media/token"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ url: rawUrl.trim(), mediaType }),
     });
 

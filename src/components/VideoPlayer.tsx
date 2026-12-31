@@ -20,12 +20,18 @@ import {
   Zap,
   SkipForward,
   SlidersHorizontal,
+  Languages,
+  Subtitles,
+  Upload,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import Hls from "hls.js";
 import { formatTime, parseImageUrl } from "@/src/lib/utils";
 import { resolveSecureMediaSource, ResolvedMediaSource } from "@/src/lib/mediaSecurity";
 import { useNetworkQuality } from "@/src/hooks/useNetworkQuality";
+import { getProfilePlayerPrefs, saveProfilePlayerPrefs } from "@/src/lib/profiles";
+import { SubtitleCue, parseSubtitles, getActiveSubtitleCue } from "@/src/lib/subtitles";
+import { reportPlayerError } from "@/src/lib/telemetry";
 import { ContentItem, Server, UserProgress } from "@/src/types";
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -54,6 +60,13 @@ interface VideoPlayerProps {
   activeContentId?: string;
   onResumeItem?: (item: ContentItem) => void;
   onDismissContinueItem?: (contentId: string) => void;
+  onActiveServerChange?: (rawUrl: string) => void;
+}
+
+interface HlsAudioTrackOption {
+  id: number;
+  name: string;
+  lang: string;
 }
 
 export default function VideoPlayer({
@@ -67,6 +80,7 @@ export default function VideoPlayer({
   activeContentId,
   onResumeItem,
   onDismissContinueItem,
+  onActiveServerChange,
 }: VideoPlayerProps) {
   const { online, isSlowConnection, dataSaver, toggleDataSaver } = useNetworkQuality();
 
@@ -85,20 +99,37 @@ export default function VideoPlayer({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
 
+  const initialPrefs = useRef(getProfilePlayerPrefs());
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [playbackSpeed, setPlaybackSpeed] = useState(initialPrefs.current.playbackRate || 1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [showServerMenu, setShowServerMenu] = useState(false);
   const [showContinueDrawer, setShowContinueDrawer] = useState(false);
 
-  // HLS Quality Levels
+  // HLS Quality Levels & Audio Tracks
   const [hlsLevels, setHlsLevels] = useState<HlsQualityLevel[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1); // -1 = Auto
+  const [hlsAudioTracks, setHlsAudioTracks] = useState<HlsAudioTrackOption[]>([]);
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState<number>(0);
+
+  // Authorized local/parsed subtitles with sync offset
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitleLabel, setSubtitleLabel] = useState<string>("");
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(
+    initialPrefs.current.subtitleLang !== "off"
+  );
+  const [subtitleOffset, setSubtitleOffset] = useState<number>(
+    initialPrefs.current.subtitleOffset || 0
+  );
+  const [subtitleError, setSubtitleError] = useState<string | null>(null);
+  const subtitleFileRef = useRef<HTMLInputElement>(null);
 
   // Slow network banner dismissal
   const [dismissedSlowHint, setDismissedSlowHint] = useState(false);
@@ -221,10 +252,13 @@ export default function VideoPlayer({
     setFallbackStage(0);
     setHlsLevels([]);
     setSelectedQuality(-1);
+    setHlsAudioTracks([]);
+    setSelectedAudioTrack(0);
     retryCountRef.current = 0;
     setRetryCountdown(null);
     setBufferState(!online ? "offline" : "idle");
     clearStallTimers();
+    onActiveServerChange?.(rawUrl);
 
     resolveSecureMediaSource(rawUrl, "video")
       .then((res) => {
@@ -298,6 +332,37 @@ export default function VideoPlayer({
         } else {
           hls.autoLevelCapping = -1;
         }
+
+        // Apply saved preferred quality if available
+        const prefQ = initialPrefs.current.preferredQuality;
+        if (prefQ && prefQ !== "auto" && levels.length > 0) {
+          const match = levels.find((l) => l.label === prefQ);
+          if (match) {
+            hls.currentLevel = match.index;
+            setSelectedQuality(match.index);
+          }
+        }
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        const tracks: HlsAudioTrackOption[] = (data.audioTracks || []).map((t, idx) => ({
+          id: idx,
+          name: t.name || t.lang || `Audio ${idx + 1}`,
+          lang: t.lang || "",
+        }));
+        setHlsAudioTracks(tracks);
+        if (tracks.length > 0) {
+          const prefLang = (initialPrefs.current.audioLang || "").toLowerCase();
+          const preferred = prefLang
+            ? tracks.find((t) => t.lang.toLowerCase().startsWith(prefLang))
+            : undefined;
+          if (preferred) {
+            hls.audioTrack = preferred.id;
+            setSelectedAudioTrack(preferred.id);
+          } else {
+            setSelectedAudioTrack(hls.audioTrack >= 0 ? hls.audioTrack : 0);
+          }
+        }
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -311,6 +376,15 @@ export default function VideoPlayer({
         } else if (data.fatal) {
           hls.destroy();
           setHasError(true);
+          if (activeContentId) {
+            void reportPlayerError({
+              contentId: activeContentId,
+              contentTitle: title,
+              serverName: currentServer.name,
+              errorCode: String(data.details || "HLS_FATAL"),
+              message: `Error fatal de transmisión HLS (${data.type})`,
+            });
+          }
         }
       });
     }
@@ -330,6 +404,58 @@ export default function VideoPlayer({
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIndex;
     }
+    const rawLabel =
+      levelIndex === -1
+        ? "auto"
+        : hlsLevels.find((l) => l.index === levelIndex)?.label || "auto";
+    const allowedQualities = ["auto", "1080p", "720p", "480p", "360p"] as const;
+    const normalized = (allowedQualities as readonly string[]).includes(rawLabel)
+      ? (rawLabel as (typeof allowedQualities)[number])
+      : "auto";
+    void saveProfilePlayerPrefs({ preferredQuality: normalized });
+  };
+
+  const handleAudioTrackSelect = (trackId: number) => {
+    setSelectedAudioTrack(trackId);
+    setShowAudioMenu(false);
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = trackId;
+    }
+    const track = hlsAudioTracks.find((t) => t.id === trackId);
+    if (track?.lang) {
+      void saveProfilePlayerPrefs({ audioLang: track.lang });
+    }
+  };
+
+  const handleSubtitleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setSubtitleError("El archivo de subtítulos supera 2 MB.");
+      return;
+    }
+    try {
+      const text = await file.text();
+      const cues = parseSubtitles(text);
+      if (cues.length === 0) {
+        setSubtitleError("Formato no reconocido. Usa archivos .vtt o .srt válidos.");
+        return;
+      }
+      setSubtitleError(null);
+      setSubtitleCues(cues);
+      setSubtitleLabel(file.name.slice(0, 32));
+      setSubtitlesEnabled(true);
+      void saveProfilePlayerPrefs({ subtitleLang: "custom" });
+    } catch {
+      setSubtitleError("No se pudo leer el archivo de subtítulos.");
+    }
+  };
+
+  const handleSubtitleOffsetChange = (nextOffset: number) => {
+    const clamped = Math.max(-10, Math.min(10, Math.round(nextOffset * 2) / 2));
+    setSubtitleOffset(clamped);
+    void saveProfilePlayerPrefs({ subtitleOffset: clamped });
   };
 
   // Exponential backoff auto-retry (up to 3 attempts)
@@ -342,6 +468,15 @@ export default function VideoPlayer({
       if (retryCountRef.current >= 3) {
         setRetryCountdown(null);
         setHasError(true);
+        if (activeContentId) {
+          void reportPlayerError({
+            contentId: activeContentId,
+            contentTitle: title,
+            serverName: currentServer.name,
+            errorCode: "RETRY_EXHAUSTED",
+            message: "Se agotaron los 3 reintentos automáticos de reproducción.",
+          });
+        }
         return;
       }
       const attempt = retryCountRef.current + 1;
@@ -596,6 +731,7 @@ export default function VideoPlayer({
     if (videoRef.current) {
       videoRef.current.playbackRate = speed;
     }
+    void saveProfilePlayerPrefs({ playbackRate: speed });
     setShowSpeedMenu(false);
   }, []);
 
@@ -791,6 +927,8 @@ export default function VideoPlayer({
         setShowServerMenu(false);
         setShowSpeedMenu(false);
         setShowQualityMenu(false);
+        setShowAudioMenu(false);
+        setShowSubtitleMenu(false);
       }}
       tabIndex={0}
     >
@@ -906,6 +1044,19 @@ export default function VideoPlayer({
           playsInline
         />
       )}
+
+      {/* Safe Parsed Subtitle Cue Overlay (rendered as plain text — never raw HTML) */}
+      {!isEmbed && subtitlesEnabled && subtitleCues.length > 0 && (() => {
+        const activeCue = getActiveSubtitleCue(subtitleCues, currentTime, subtitleOffset);
+        if (!activeCue) return null;
+        return (
+          <div className="pointer-events-none absolute inset-x-4 bottom-20 sm:bottom-24 z-20 flex justify-center">
+            <p className="max-w-2xl whitespace-pre-line rounded-lg bg-black/80 px-3.5 py-1.5 text-center text-sm sm:text-base font-semibold leading-snug text-white shadow-lg">
+              {activeCue.text}
+            </p>
+          </div>
+        );
+      })()}
 
       {/* Slow Connection Suggestion Banner */}
       <AnimatePresence>
@@ -1526,6 +1677,176 @@ export default function VideoPlayer({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2">
+              {/* Hidden Subtitle File Input */}
+              <input
+                ref={subtitleFileRef}
+                type="file"
+                accept=".vtt,.srt,text/vtt,text/plain"
+                onChange={handleSubtitleUpload}
+                className="hidden"
+              />
+
+              {/* HLS Audio Track Selector */}
+              {hlsAudioTracks.length > 1 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAudioMenu(!showAudioMenu);
+                      setShowSubtitleMenu(false);
+                      setShowQualityMenu(false);
+                      setShowSpeedMenu(false);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
+                    title="Idioma de audio"
+                  >
+                    <Languages className="w-3 h-3 text-zinc-200" />
+                    <span className="hidden sm:inline max-w-[68px] truncate">
+                      {hlsAudioTracks.find((t) => t.id === selectedAudioTrack)?.lang?.toUpperCase() ||
+                        "Audio"}
+                    </span>
+                  </button>
+
+                  {showAudioMenu && (
+                    <div
+                      className="absolute right-0 bottom-full mb-2 bg-[#0a0a0c]/96 border border-white/14 rounded-xl p-1 shadow-2xl backdrop-blur-md z-40 min-w-[130px] space-y-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase text-zinc-500">
+                        Audio
+                      </div>
+                      {hlsAudioTracks.map((trk) => (
+                        <button
+                          key={trk.id}
+                          type="button"
+                          onClick={() => handleAudioTrackSelect(trk.id)}
+                          className={`w-full text-left px-2.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                            selectedAudioTrack === trk.id
+                              ? "accent-bg accent-fg"
+                              : "text-zinc-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {trk.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Subtitles & Sync Offset Menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSubtitleMenu(!showSubtitleMenu);
+                    setShowAudioMenu(false);
+                    setShowQualityMenu(false);
+                    setShowSpeedMenu(false);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer ${
+                    subtitlesEnabled && subtitleCues.length > 0
+                      ? "accent-bg accent-fg accent-border"
+                      : "text-zinc-200 hover:text-white bg-white/10 border-white/12"
+                  }`}
+                  title="Subtítulos y sincronización"
+                >
+                  <Subtitles className="w-3 h-3" />
+                  <span className="hidden sm:inline">CC</span>
+                </button>
+
+                {showSubtitleMenu && (
+                  <div
+                    className="absolute right-0 bottom-full mb-2 w-60 bg-[#0a0a0c]/96 border border-white/14 rounded-xl p-2.5 shadow-2xl backdrop-blur-md z-40 space-y-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase text-zinc-400">
+                        Subtítulos (.vtt / .srt)
+                      </span>
+                      {subtitleCues.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !subtitlesEnabled;
+                            setSubtitlesEnabled(next);
+                            void saveProfilePlayerPrefs({
+                              subtitleLang: next ? "custom" : "off",
+                            });
+                          }}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                        >
+                          {subtitlesEnabled ? "Ocultar" : "Mostrar"}
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => subtitleFileRef.current?.click()}
+                      className="w-full py-1.5 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Cargar subtítulo autorizado</span>
+                    </button>
+
+                    {subtitleLabel && (
+                      <div className="flex items-center justify-between text-[10px] text-zinc-300 bg-white/5 rounded-lg px-2 py-1">
+                        <span className="truncate">{subtitleLabel}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubtitleCues([]);
+                            setSubtitleLabel("");
+                            setSubtitlesEnabled(false);
+                          }}
+                          className="text-zinc-400 hover:text-white ml-2 cursor-pointer"
+                          aria-label="Quitar subtítulo"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+
+                    {subtitleError && (
+                      <p className="text-[10px] text-rose-300 leading-snug">{subtitleError}</p>
+                    )}
+
+                    <div className="space-y-1 pt-1 border-t border-white/10">
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                        <span>Sincronización</span>
+                        <span className="font-mono font-bold text-white">
+                          {subtitleOffset > 0 ? `+${subtitleOffset.toFixed(1)}s` : `${subtitleOffset.toFixed(1)}s`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSubtitleOffsetChange(subtitleOffset - 0.5)}
+                          className="flex-1 py-1 rounded bg-white/8 hover:bg-white/16 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          -0.5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSubtitleOffsetChange(0)}
+                          className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-zinc-300 text-[10px] font-bold cursor-pointer"
+                        >
+                          0s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSubtitleOffsetChange(subtitleOffset + 0.5)}
+                          className="flex-1 py-1 rounded bg-white/8 hover:bg-white/16 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          +0.5s
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* HLS Quality Selector */}
               {hlsLevels.length > 0 && (
                 <div className="relative">
@@ -1534,6 +1855,8 @@ export default function VideoPlayer({
                     onClick={() => {
                       setShowQualityMenu(!showQualityMenu);
                       setShowSpeedMenu(false);
+                      setShowAudioMenu(false);
+                      setShowSubtitleMenu(false);
                     }}
                     className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
                     title="Calidad de video"
@@ -1588,6 +1911,8 @@ export default function VideoPlayer({
                   onClick={() => {
                     setShowSpeedMenu(!showSpeedMenu);
                     setShowQualityMenu(false);
+                    setShowAudioMenu(false);
+                    setShowSubtitleMenu(false);
                   }}
                   className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-zinc-200 hover:text-white bg-white/10 border border-white/12 flex items-center gap-1 cursor-pointer"
                 >

@@ -1,0 +1,92 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.superadmin == true
+          || request.auth.token.admin == true
+          || request.auth.token.role == 'superadmin'
+          || request.auth.token.role == 'admin'
+        );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidImage(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType.matches('^image/(jpeg|jpg|png|webp|gif)$');
+    }
+
+    function isValidSubtitle(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType.matches('^(text/vtt|text/plain|application/x-subrip)$');
+    }
+
+    function isValidAuthorizedDoc(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType.matches('^(application/pdf|text/plain|application/json)$');
+    }
+
+    // 1. User profile photos & avatars (owner write only, 2 MB max, no overwriting others)
+    match /users/{uid}/avatar/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(uid) && isValidImage(2 * 1024 * 1024);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 2. Multi-profile avatars (owner isolated, 2 MB max)
+    match /users/{uid}/profiles/{profileId}/{fileName} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidImage(2 * 1024 * 1024);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 3. Community post images (public read, owner-scoped folder, 5 MB max)
+    match /community_posts/{uid}/{postId}/{fileName} {
+      allow read: if true;
+      allow create: if isOwner(uid) && isValidImage(5 * 1024 * 1024);
+      allow update: if false; // Immutable post media; upload new version instead
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 4. Authorized subtitle tracks (.vtt / .srt) uploaded by admins (512 KB max)
+    match /catalog/subtitles/{contentId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidSubtitle(512 * 1024);
+      allow delete: if isAdmin();
+    }
+
+    // 5. Authorized media posters & promotional assets (admins only, 5 MB max)
+    match /catalog/posters/{contentId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidImage(5 * 1024 * 1024);
+      allow delete: if isAdmin();
+    }
+
+    // 6. Permitted user documents / exports (strictly owner only, 5 MB max)
+    match /users/{uid}/documents/{fileName} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidAuthorizedDoc(5 * 1024 * 1024);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+  }
+}

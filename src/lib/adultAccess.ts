@@ -1,9 +1,10 @@
 import { auth } from "@/src/lib/firebase";
+import { apiUrl } from "@/src/lib/apiConfig";
 import { loadUserProfileFromCloud, patchUserProfileInCloud } from "@/src/lib/userProfileSync";
 import { ContentItem } from "@/src/types";
 
 const ADULT_EVENT = "auracine_adult_change";
-const STORAGE_PREFIX = "auracine_adult_access_v1";
+const STORAGE_PREFIX = "auracine_adult_access_v2";
 
 export interface AdultAccessState {
   unlocked: boolean;
@@ -44,9 +45,8 @@ export function isAdultContentItem(item?: Pick<ContentItem, "category" | "tags">
 export function readAdultAccessState(): AdultAccessState {
   if (typeof window === "undefined") return { ...DEFAULT_STATE };
   try {
-    const raw =
-      localStorage.getItem(getStorageKey()) ||
-      localStorage.getItem(STORAGE_PREFIX);
+    // Strictly isolate per account UID — never fall back to a shared base key
+    const raw = localStorage.getItem(getStorageKey());
     if (!raw) return { ...DEFAULT_STATE };
     const parsed = JSON.parse(raw);
     return {
@@ -64,11 +64,8 @@ export function readAdultAccessState(): AdultAccessState {
 function writeAdultAccessState(next: AdultAccessState, syncCloud = true): void {
   if (typeof window === "undefined") return;
   try {
+    // Store only under the active account-scoped key (no cross-account leakage)
     localStorage.setItem(getStorageKey(), JSON.stringify(next));
-    // Also mirror PIN hash & age verification to base key if user signs out/in locally
-    if (auth.currentUser?.uid) {
-      localStorage.setItem(STORAGE_PREFIX, JSON.stringify(next));
-    }
   } catch {
     // ignore storage quota errors
   }
@@ -228,12 +225,41 @@ async function hashSecretWithSalt(secret: string, salt: string): Promise<string>
 }
 
 function generateSalt(): string {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  let s = "";
-  for (let i = 0; i < 12; i++) {
-    s += chars[Math.floor(Math.random() * chars.length)];
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
   }
-  return s;
+  // Last-resort deterministic fallback only in ancient non-WebCrypto environments
+  return `${Date.now().toString(16)}fallback`;
+}
+
+async function createSecurePinHash(cleanSecret: string): Promise<string> {
+  const user = auth.currentUser;
+  if (user) {
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(apiUrl("/api/adult/hash-pin"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ pin: cleanSecret }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { pinHash?: string };
+        if (data.pinHash && data.pinHash.startsWith("scrypt$")) {
+          return data.pinHash;
+        }
+      }
+    } catch {
+      // Fallback to CSPRNG-salted SHA-256 only when backend is offline
+    }
+  }
+  return hashSecretWithSalt(cleanSecret, generateSalt());
 }
 
 export function validateAdultBirthDate(birthDateStr: string): {
@@ -279,10 +305,36 @@ export function validateAdultBirthDate(birthDateStr: string): {
 
 export async function verifyAdultPin(pinOrPwd: string): Promise<boolean> {
   const state = readAdultAccessState();
-  if (!state.pinHash || !pinOrPwd) return false;
+  const clean = pinOrPwd.trim();
+  if (!state.pinHash || !clean) return false;
+
+  // Prefer server-side constant-time scrypt verification with brute-force lockout
+  if (state.pinHash.startsWith("scrypt$")) {
+    const user = auth.currentUser;
+    if (!user) return false;
+    const idToken = await user.getIdToken().catch(() => null);
+    if (!idToken) return false;
+    const res = await fetch(apiUrl("/api/adult/verify-pin"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ pin: clean, storedHash: state.pinHash }),
+    });
+    if (res.status === 429) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || "Demasiados intentos fallidos. Intenta más tarde.");
+    }
+    if (!res.ok) return false;
+    const data = (await res.json()) as { valid?: boolean };
+    return Boolean(data.valid);
+  }
+
+  // Legacy client-hashed PIN compatibility (upgraded on next PIN change)
   const [salt, storedHash] = state.pinHash.split(":");
   if (!salt || !storedHash) return false;
-  const computed = await hashSecretWithSalt(pinOrPwd.trim(), salt);
+  const computed = await hashSecretWithSalt(clean, salt);
   return computed === state.pinHash;
 }
 
@@ -312,8 +364,7 @@ export async function setupAndUnlockAdultMode(params: {
     ageVerified = true;
   }
 
-  const salt = generateSalt();
-  const pinHash = await hashSecretWithSalt(cleanSecret, salt);
+  const pinHash = await createSecurePinHash(cleanSecret);
 
   const next: AdultAccessState = {
     unlocked: true,
@@ -377,8 +428,7 @@ export async function changeAdultPin(params: {
   if (cleanNew.length < 4) {
     return { ok: false, error: "El nuevo PIN o contraseña +18 debe tener al menos 4 caracteres." };
   }
-  const salt = generateSalt();
-  const pinHash = await hashSecretWithSalt(cleanNew, salt);
+  const pinHash = await createSecurePinHash(cleanNew);
   const next: AdultAccessState = {
     ...current,
     pinHash,

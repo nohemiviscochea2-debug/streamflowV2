@@ -328,3 +328,147 @@ export async function getAIAssistedRecommendations(
     source: "catalog-smart",
   };
 }
+
+export interface DiscoveryRecommendation {
+  id: string;
+  reason: string;
+  matchTag: string;
+}
+
+export async function getPersonalizedDiscovery(params: {
+  favoriteGenres: string[];
+  excludedGenres: string[];
+  preferredType: "all" | "movie" | "series" | "anime" | "dorama" | "music";
+  historyTitles: string[];
+  mood?: string;
+  catalog: ContentItem[];
+}): Promise<{
+  summary: string;
+  recommendations: DiscoveryRecommendation[];
+  source: string;
+}> {
+  const serverJson = await postJsonWithShortTimeout(
+    "/api/ai/discover",
+    {
+      favoriteGenres: params.favoriteGenres,
+      excludedGenres: params.excludedGenres,
+      preferredType: params.preferredType,
+      historyTitles: params.historyTitles,
+      mood: params.mood || "",
+      catalog: params.catalog.slice(0, 120).map((c) => ({
+        id: c.id,
+        title: c.title,
+        category: c.category,
+        type: c.type,
+        year: c.year,
+        tags: c.tags,
+        description: c.description,
+        isFeatured: c.isFeatured,
+      })),
+    },
+    11000
+  );
+
+  if (serverJson?.success && serverJson?.data) {
+    return {
+      summary: String(serverJson.data.summary || "Selección personalizada para tu perfil."),
+      recommendations: Array.isArray(serverJson.data.recommendations)
+        ? serverJson.data.recommendations
+        : [],
+      source: String(serverJson.source || "gemini-helium"),
+    };
+  }
+
+  // Local transparent fallback (for offline / static APK)
+  const favNorm = params.favoriteGenres.map((g) => normalizeCompare(g)).filter(Boolean);
+  const excNorm = params.excludedGenres.map((g) => normalizeCompare(g)).filter(Boolean);
+  const moodNorm = normalizeCompare(params.mood || "");
+
+  const filtered = params.catalog.filter((c) => {
+    const hay = normalizeCompare(`${c.category} ${(c.tags || []).join(" ")}`);
+    if (excNorm.some((ex) => hay.includes(ex))) return false;
+    if (params.preferredType === "anime") return normalizeCompare(c.category).includes("anime");
+    if (params.preferredType === "dorama") return normalizeCompare(c.category).includes("dorama");
+    if (params.preferredType !== "all") return c.type === params.preferredType;
+    return true;
+  });
+
+  const scored = filtered
+    .map((c) => {
+      const hay = normalizeCompare(
+        `${c.title} ${c.category} ${(c.tags || []).join(" ")} ${c.description || ""}`
+      );
+      const matched = favNorm.filter((g) => hay.includes(g));
+      const moodHit = moodNorm.length >= 3 && hay.includes(moodNorm);
+      return {
+        c,
+        matched,
+        score: matched.length * 4 + (moodHit ? 3 : 0) + (c.isFeatured ? 1 : 0),
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8);
+
+  return {
+    summary:
+      params.favoriteGenres.length > 0
+        ? `Recomendaciones basadas en tus géneros favoritos: ${params.favoriteGenres.join(", ")}.`
+        : "Títulos destacados del catálogo de StreamFlow para empezar a descubrir.",
+    recommendations: scored.map((s) => ({
+      id: s.c.id,
+      reason:
+        s.matched.length > 0
+          ? `Encaja con tu interés en ${s.matched.slice(0, 2).join(" y ")}.`
+          : `Destacado en la categoría ${s.c.category}.`,
+      matchTag: s.c.category || "Destacado",
+    })),
+    source: "profile-local",
+  };
+}
+
+export async function askContentAssistant(params: {
+  message: string;
+  favoriteGenres: string[];
+  catalog: ContentItem[];
+}): Promise<{
+  reply: string;
+  items: { id: string; reason: string }[];
+  source: string;
+}> {
+  const serverJson = await postJsonWithShortTimeout(
+    "/api/ai/assistant",
+    {
+      message: params.message,
+      favoriteGenres: params.favoriteGenres,
+      catalog: params.catalog.slice(0, 120).map((c) => ({
+        id: c.id,
+        title: c.title,
+        category: c.category,
+        type: c.type,
+        year: c.year,
+        tags: c.tags,
+        description: c.description,
+      })),
+    },
+    11000
+  );
+
+  if (serverJson?.success && serverJson?.data) {
+    return {
+      reply: String(serverJson.data.reply || ""),
+      items: Array.isArray(serverJson.data.items) ? serverJson.data.items : [],
+      source: String(serverJson.source || "gemini-helium"),
+    };
+  }
+
+  const fallback = await getAIAssistedRecommendations(params.message, params.catalog);
+  return {
+    reply: fallback.recommendationText,
+    items: fallback.matchedItemIds.slice(0, 6).map((id) => ({
+      id,
+      reason: "Coincidencia inteligente dentro del catálogo actual.",
+    })),
+    source: "catalog-local",
+  };
+}
+

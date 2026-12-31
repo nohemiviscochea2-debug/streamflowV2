@@ -129,6 +129,10 @@ export interface NotificationPrefs {
   account: boolean;
   chat?: boolean;
   announcements?: boolean;
+  friends?: boolean;
+  watchParty?: boolean;
+  replies?: boolean;
+  system?: boolean;
 }
 
 export interface CoverSearchResult {
@@ -303,3 +307,197 @@ export interface ChatBanDoc {
   bannedBy: string;
   createdAt: any;
 }
+
+// ---------------------------------------------------------------------------
+// StreamFlow 2.0 Types
+// ---------------------------------------------------------------------------
+
+export type UserRoleTier = "superadmin" | "admin" | "moderator" | "user";
+
+export interface PlayerPreferences {
+  audioLang: string;
+  subtitleLang: string;
+  subtitleOffset: number; // seconds (-10 to +10)
+  playbackRate: number; // 0.5 to 2.0
+  subtitleSize: "sm" | "md" | "lg";
+  preferredQuality: "auto" | "1080p" | "720p" | "480p" | "360p";
+}
+
+export interface UserProfileDoc {
+  id: string;
+  name: string;
+  avatar: string;
+  isKids: boolean;
+  language: string;
+  subtitleLang: string;
+  pauseHistory: boolean;
+  privacyMode: "public" | "friends" | "private";
+  favoriteIds: string[];
+  favoriteGenres: string[];
+  excludedGenres: string[];
+  playerPrefs: PlayerPreferences;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface HistoryEntry {
+  contentId: string;
+  title: string;
+  type: ContentType;
+  category: string;
+  posterUrl?: string;
+  lastTime: number;
+  duration?: number;
+  completed?: boolean;
+  lastEpisode?: number;
+  updatedAt: number;
+}
+
+export interface WatchPartyDoc {
+  id: string;
+  code: string;
+  hostUid: string;
+  hostName: string;
+  contentId: string;
+  contentTitle: string;
+  contentType: ContentType;
+  posterUrl?: string;
+  episodeNumber?: number;
+  isPlaying: boolean;
+  playbackTime: number;
+  playbackUpdatedAtMs: number;
+  maxParticipants: number;
+  participantUids: string[];
+  participantNames?: Record<string, string>;
+  kickedUids: string[];
+  isOpen: boolean;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface WatchPartyMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: any;
+}
+
+export interface ContentReview {
+  id: string;
+  contentId: string;
+  contentTitle?: string;
+  authorUid: string;
+  authorName: string;
+  authorPhotoURL?: string;
+  rating: number;
+  text: string;
+  spoiler?: boolean;
+  hidden?: boolean;
+  reportCount?: number;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface RecommendationList {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  title: string;
+  description?: string;
+  itemIds: string[];
+  isPublic: boolean;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface UserNotificationItem {
+  id: string;
+  kind:
+    | "friend_request"
+    | "friend_accepted"
+    | "message"
+    | "watch_party_invite"
+    | "reply"
+    | "comment"
+    | "system";
+  title: string;
+  body: string;
+  read: boolean;
+  senderUid: string;
+  senderName?: string;
+  linkId?: string;
+  partyCode?: string;
+  contentId?: string;
+  createdAt?: any;
+}
+
+export interface UserPrivacySettings {
+  profileVisibility: "public" | "friends" | "private";
+  hideLastActive: boolean;
+  showPhoto: boolean;
+  friendRequestsPolicy: "everyone" | "nobody";
+  messagesPolicy: "everyone" | "friends" | "nobody";
+}
+
+export interface OfflineDownloadItem {
+  id: string;
+  contentId: string;
+  title: string;
+  category: string;
+  type: ContentType;
+  posterUrl?: string;
+  sourceUrl: string;
+  mimeType: string;
+  totalBytes: number;
+  downloadedBytes: number;
+  status: "downloading" | "paused" | "completed" | "error" | "corrupted";
+  errorMessage?: string;
+  updatedAt: number;
+}
+
+export interface PlayerErrorRecord {
+  id: string;
+  contentId: string;
+  contentTitle?: string;
+  serverName?: string;
+  errorCode: string;
+  message: string;
+  platform: FeedbackDevice;
+  reporterUid: string;
+  resolved: boolean;
+  createdAt?: any;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actorUid: string;
+  actorEmail?: string;
+  actorRole: Exclude<UserRoleTier, "user">;
+  action: string;
+  targetType: string;
+  targetId?: string;
+  reason?: string;
+  createdAt?: any;
+}
+
+export interface ModerationReport {
+  id: string;
+  targetType: "review" | "post" | "user" | "watch_party";
+  targetId: string;
+  reason: string;
+  detail?: string;
+  reporterUid: string;
+  status: "pending" | "reviewed" | "resolved" | "dismissed";
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface UserSuspensionDoc {
+  uid: string;
+  displayName?: string;
+  reason: string;
+  suspendedBy: string;
+  createdAt?: any;
+}
+

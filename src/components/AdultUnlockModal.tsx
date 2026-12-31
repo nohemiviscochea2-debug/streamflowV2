@@ -132,7 +132,7 @@ export default function AdultUnlockModal({
                   </h2>
                   <p className="text-xs text-zinc-400">
                     {isFirstSetup
-                      ? "Verifica tu edad (+18) y crea tu PIN/clave privada. El catálogo aparecerá con portadas borrosas por privacidad."
+                      ? "Declaras bajo tu responsabilidad ser mayor de edad (+18) y creas tu PIN privado en este dispositivo. Esta confirmación no sustituye una verificación legal de identidad."
                       : "Ingresa tu contraseña o PIN +18 para mostrar el catálogo Adulto en AuraCine."}
                   </p>
                 </div>

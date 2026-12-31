@@ -41,6 +41,7 @@ import {
   User as UserIcon,
   MessageSquareText,
   LifeBuoy,
+  Globe,
 } from "lucide-react";
 import { isAdminEmail, getAuthErrorMessage } from "@/src/lib/firebase";
 import { signInOrLinkWithGoogleSmart } from "@/src/lib/nativeAuth";
@@ -135,6 +136,12 @@ const MusicPlayerModal = lazy(() => import("./MusicPlayerModal"));
 const AccountModal = lazy(() => import("./AccountModal"));
 const LegalModal = lazy(() => import("./LegalModal"));
 const ChatFriendsModal = lazy(() => import("./ChatFriendsModal"));
+const StreamFlow2HubModal = lazy(() => import("./StreamFlow2HubModal"));
+const ContentReviewsSection = lazy(() => import("./ContentReviewsSection"));
+import type { HubTabId } from "./StreamFlow2HubModal";
+import { recordHistoryEntry } from "@/src/lib/history";
+import { getActiveProfile, subscribeToActiveProfile } from "@/src/lib/profiles";
+import ProfileAvatarBadge from "./ProfileAvatarBadge";
 
 interface HomeProps {
   user?: User | null;
@@ -185,6 +192,18 @@ export default function Home({
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequest[]>([]);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [shareItemToFriend, setShareItemToFriend] = useState<ContentItem | null>(null);
+
+  // Centro StreamFlow state
+  const [hubOpen, setHubOpen] = useState(false);
+  const [hubTab, setHubTab] = useState<HubTabId>("profiles");
+  const [hubPartyCode, setHubPartyCode] = useState<string | undefined>(undefined);
+  const [activeProfileAvatar, setActiveProfileAvatar] = useState<string>(
+    () => getActiveProfile().avatar || "film"
+  );
+  const [activeProfileName, setActiveProfileName] = useState<string>(
+    () => getActiveProfile().name || "Principal"
+  );
+  const [activeServerUrl, setActiveServerUrl] = useState<string>("");
 
   // Global Announcements feed
   const [announcements, setAnnouncements] = useState<AppAnnouncement[]>([]);
@@ -736,11 +755,49 @@ export default function Home({
     [progressMap]
   );
 
+  useEffect(() => {
+    return subscribeToActiveProfile((p) => {
+      setActiveProfileAvatar(p.avatar || "film");
+      setActiveProfileName(p.name || "Principal");
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("party");
+    if (code && code.trim().length >= 4) {
+      setHubPartyCode(code.trim().toUpperCase());
+      setHubTab("watchparty");
+      setHubOpen(true);
+    }
+  }, []);
+
+  const handleOpenHub = useCallback((tab: HubTabId = "profiles", partyCode?: string) => {
+    setHubTab(tab);
+    setHubPartyCode(partyCode);
+    setHubOpen(true);
+  }, []);
+
   const handleOpenItem = useCallback(
-    (item: ContentItem) => {
+    (item: ContentItem, resumeTime?: number, episodeNumber?: number) => {
       if (isAdultContentItem(item) && !adultState.unlocked) {
         setPendingAdultItem(item);
         setAdultModalOpen(true);
+        return;
+      }
+      if (typeof resumeTime === "number" || typeof episodeNumber === "number") {
+        setSelectedVideoItem(item);
+        if (item.type === "series" && item.episodes && item.episodes.length > 0) {
+          const ep =
+            typeof episodeNumber === "number"
+              ? item.episodes.find((e) => e.number === episodeNumber) || item.episodes[0]
+              : item.episodes[0];
+          setActiveEpisode(ep);
+        } else {
+          setActiveEpisode(null);
+        }
+        setVideoInitialStartTime(Math.max(0, resumeTime || 0));
         return;
       }
       launchContentPlayer(item);
@@ -809,6 +866,12 @@ export default function Home({
     (time: number, duration?: number) => {
       if (!selectedVideoItem) return;
       saveWatchProgress(selectedVideoItem.id, time, activeEpisode?.number, duration);
+      void recordHistoryEntry({
+        item: selectedVideoItem,
+        lastTime: time,
+        duration,
+        lastEpisode: activeEpisode?.number,
+      });
       const completed =
         typeof duration === "number" && duration >= 30 ? time / duration >= 0.93 : false;
       setProgressMap((prev) => ({
@@ -1031,15 +1094,17 @@ export default function Home({
               <button
                 type="button"
                 onClick={() => setShowCountryPicker(!showCountryPicker)}
-                className="flex items-center gap-1 bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-white h-9 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 bg-[#0d0d10] hover:bg-zinc-900 border border-white/12 text-zinc-200 hover:text-white h-9 px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
                 title="Filtrar por país"
+                aria-label="Filtrar por país"
               >
-                <span className="text-sm">
-                  {selectedCountryFilter === "ALL"
-                    ? "🌎"
-                    : SUPPORTED_COUNTRIES.find((c) => c.code === selectedCountryFilter)
-                        ?.flag || "🌎"}
-                </span>
+                {selectedCountryFilter === "ALL" ? (
+                  <Globe className="w-4 h-4 text-zinc-300" />
+                ) : (
+                  <span className="text-[11px] font-mono font-bold text-white uppercase">
+                    {selectedCountryFilter}
+                  </span>
+                )}
                 <ChevronDown className="w-3 h-3 text-zinc-400 hidden sm:inline" />
               </button>
 
@@ -1067,7 +1132,7 @@ export default function Home({
                       )}
                     >
                       <span className="flex items-center gap-2">
-                        <span>🌎</span>
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
                         <span>Todos los países</span>
                       </span>
                       {selectedCountryFilter === "ALL" && <Check className="w-3.5 h-3.5" />}
@@ -1089,7 +1154,9 @@ export default function Home({
                         )}
                       >
                         <span className="flex items-center gap-2">
-                          <span>{cty.flag}</span>
+                          <span className="text-[10px] font-mono uppercase opacity-70 w-5">
+                            {cty.code}
+                          </span>
                           <span className="truncate">{cty.name}</span>
                         </span>
                         {selectedCountryFilter === cty.code && (
@@ -1105,6 +1172,25 @@ export default function Home({
             <div className="hidden sm:block">
               <PWAInstallButton />
             </div>
+
+            <span className="hidden sm:block h-5 w-px bg-white/10 mx-0.5" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => handleOpenHub("profiles")}
+              className="flex items-center gap-2 h-9 pl-1 pr-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/12 text-xs font-bold text-white transition-colors cursor-pointer shrink-0"
+              title={`Centro StreamFlow · Perfil: ${activeProfileName}`}
+              aria-label="Abrir Centro StreamFlow"
+            >
+              <ProfileAvatarBadge
+                avatar={activeProfileAvatar}
+                name={activeProfileName}
+                size="sm"
+                active
+              />
+              <span className="hidden md:inline max-w-[96px] truncate">{activeProfileName}</span>
+              <LayoutGrid className="w-3.5 h-3.5 text-zinc-300" />
+            </button>
 
             <NotificationCenter
               notifications={notifications}
@@ -2366,6 +2452,7 @@ export default function Home({
                       activeContentId={selectedVideoItem.id}
                       onResumeItem={(item) => handleOpenItem(item)}
                       onDismissContinueItem={(id) => void handleDismissProgressById(id)}
+                      onActiveServerChange={(url) => setActiveServerUrl(url)}
                     />
                   </Suspense>
                 </div>
@@ -2501,6 +2588,13 @@ export default function Home({
                         </div>
                       </div>
                     )}
+
+                  <Suspense fallback={null}>
+                    <ContentReviewsSection
+                      item={selectedVideoItem}
+                      activeSourceUrl={activeServerUrl || activeVideoServers[0]?.url || ""}
+                    />
+                  </Suspense>
                 </div>
               </div>
             </motion.div>
@@ -2547,6 +2641,26 @@ export default function Home({
             chats={chats}
             initialTab={chatInitialTab}
             initialChatUid={chatInitialUid}
+          />
+        </Suspense>
+      )}
+
+      {/* Centro StreamFlow Modal */}
+      {hubOpen && (
+        <Suspense fallback={null}>
+          <StreamFlow2HubModal
+            isOpen={hubOpen}
+            initialTab={hubTab}
+            initialPartyCode={hubPartyCode}
+            onClose={() => {
+              setHubOpen(false);
+              setHubPartyCode(undefined);
+            }}
+            content={safeCatalog}
+            onPlayContent={(item, resumeTime, ep) => {
+              setHubOpen(false);
+              handleOpenItem(item, resumeTime, ep);
+            }}
           />
         </Suspense>
       )}

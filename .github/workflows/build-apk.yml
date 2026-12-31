@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       api_base_url:
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build Universal Android APK
+    name: Build Universal Android APK (StreamFlow 2.0)
     runs-on: ubuntu-latest
 
     steps:
@@ -47,6 +51,15 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Typecheck (TypeScript)
+        run: npm run lint
+
+      - name: Run Automated Security & Feature Tests
+        run: npm test
+
+      - name: Validate Firestore Security Rules
+        run: npx eslint firestore.rules
+
       - name: Generate app icons & TV banner
         run: node scripts/generate-icons.mjs
 
@@ -56,6 +69,7 @@ jobs:
         run: npm run build
 
       - name: Initialize & Configure Capacitor Android (Phone + Tablet + TV)
+        if: github.event_name != 'pull_request'
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -64,12 +78,14 @@ jobs:
           npx cap sync android
 
       - name: Build Debug APK
+        if: github.event_name != 'pull_request'
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Build Signed Release APK (if Keystore Secret configured)
+        if: github.event_name != 'pull_request'
         working-directory: android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -88,18 +104,20 @@ jobs:
             echo "No ANDROID_KEYSTORE_BASE64 secret configured; skipping release build."
           fi
 
-      - name: Rename APK Artifact (v1.2)
+      - name: Rename APK Artifact
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p apk-output
           ls -lh android/app/build/outputs/apk/debug/app-debug.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/AuraCine-v1.2-Android-TV-Mobile-Tablet.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/StreamFlow-Android-TV-Mobile-Tablet.apk
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk apk-output/AuraCine-v1.2-Release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk apk-output/StreamFlow-Release.apk
           fi
 
-      - name: Upload APK v1.2 to GitHub Actions
+      - name: Upload APK to GitHub Actions
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: AuraCine-v1.2-APK
+          name: StreamFlow-Android-APK
           path: apk-output/*.apk
           retention-days: 30

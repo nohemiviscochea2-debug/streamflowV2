@@ -38,6 +38,7 @@ import {
   Gift,
   MessageSquareText,
   Bug,
+  Activity,
 } from "lucide-react";
 import {
   auth,
@@ -93,6 +94,7 @@ import {
 import AdminSeasonalTab from "./AdminSeasonalTab";
 import AdminCommunityTab from "./AdminCommunityTab";
 import AdminReportsTab from "./AdminReportsTab";
+import AdminAdvancedTab from "./AdminAdvancedTab";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 
@@ -123,6 +125,7 @@ export default function AdminPanel() {
     | "seasonal"
     | "community"
     | "reports"
+    | "advanced"
   >("dashboard");
   const [content, setContent] = useState<ContentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -1107,6 +1110,11 @@ export default function AdminPanel() {
                 label: "Reportes",
                 icon: Bug,
               },
+              {
+                id: "advanced",
+                label: "Avanzado",
+                icon: Activity,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1184,6 +1192,8 @@ export default function AdminPanel() {
         <AdminCommunityTab showToast={showToast} />
       ) : activeAdminTab === "reports" ? (
         <AdminReportsTab showToast={showToast} />
+      ) : activeAdminTab === "advanced" ? (
+        <AdminAdvancedTab contentCount={content.length} />
       ) : activeAdminTab === "announcements" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
