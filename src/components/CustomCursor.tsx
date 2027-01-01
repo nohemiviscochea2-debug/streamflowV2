@@ -384,6 +384,13 @@ export default function CustomCursor() {
       playCursorClickSound(activeMetaRef.current.sound);
     };
 
+    const onMouseDownFallback = (e: MouseEvent) => {
+      if (!settingsRef.current.enabled || watchingVideoRef.current) return;
+      if (performance.now() - pointerRef.current.lastMoveAt < 30) return;
+      spawnBurst(e.clientX, e.clientY, 10);
+      playCursorClickSound(activeMetaRef.current.sound);
+    };
+
     const onPointerUp = () => {
       pointerRef.current.pressed = false;
     };
@@ -510,20 +517,22 @@ export default function CustomCursor() {
     };
 
     let rafId = window.requestAnimationFrame(tick);
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("mousemove", onMouseMove, { passive: true });
-    window.addEventListener("pointerdown", onPointerDown, { passive: true });
-    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
+    window.addEventListener("mousemove", onMouseMove, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    window.addEventListener("mousedown", onMouseDownFallback, { capture: true, passive: true });
+    window.addEventListener("pointerup", onPointerUp, { capture: true, passive: true });
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("mouseleave", onLeave);
     window.addEventListener("blur", onLeave);
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointermove", onPointerMove, { capture: true });
+      window.removeEventListener("mousemove", onMouseMove, { capture: true });
+      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      window.removeEventListener("mousedown", onMouseDownFallback, { capture: true });
+      window.removeEventListener("pointerup", onPointerUp, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mouseleave", onLeave);
       window.removeEventListener("blur", onLeave);

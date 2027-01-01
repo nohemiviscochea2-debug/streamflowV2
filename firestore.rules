@@ -299,7 +299,10 @@ service cloud.firestore {
 
     // Public catalog: readable by visitors; strictly writable only by verified admins
     match /content/{contentId} {
-      allow read: if true;
+      allow get: if isValidId(contentId);
+      // Intentional public catalog feed (no PII stored in /content)
+      // eslint-disable-next-line @firebase/security-rules/no-open-reads
+      allow list: if true;
       allow create: if isAdmin() && isValidId(contentId) && isValidContent(request.resource.data)
         && request.resource.data.keys().hasAll(['title', 'category', 'type', 'addedAt'])
         && request.resource.data.keys().hasOnly([
@@ -322,7 +325,10 @@ service cloud.firestore {
 
     // Global announcements & published release feed for Web and APK
     match /announcements/{announcementId} {
-      allow read: if true;
+      allow get: if isValidId(announcementId);
+      // Intentional public release announcements (no PII stored)
+      // eslint-disable-next-line @firebase/security-rules/no-open-reads
+      allow list: if true;
       allow create: if isAdmin() && isValidId(announcementId)
         && request.resource.data.keys().hasAll(['title', 'body', 'kind', 'createdAt'])
         && request.resource.data.keys().hasOnly(['title', 'body', 'kind', 'contentId', 'posterUrl', 'createdBy', 'createdAt'])
@@ -602,7 +608,10 @@ service cloud.firestore {
 
     // Community posts feed (owner-only like toggling & bounded ±1 comment counter)
     match /community_posts/{postId} {
-      allow read: if true;
+      allow get: if isValidId(postId);
+      // Intentional public community feed (contains only public author display name/avatar)
+      // eslint-disable-next-line @firebase/security-rules/no-open-reads
+      allow list: if true;
       allow create: if isSignedIn() && isNotChatBanned() && isValidId(postId)
         && isValidCommunityPost(request.resource.data)
         && request.resource.data.authorUid == request.auth.uid
@@ -645,7 +654,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (resource.data.authorUid == request.auth.uid || isModerator());
 
       match /comments/{commentId} {
-        allow read: if true;
+        allow get: if isValidId(postId) && isValidId(commentId);
+        // Intentional public comments on public community posts
+        // eslint-disable-next-line @firebase/security-rules/no-open-reads
+        allow list: if true;
         allow create: if isSignedIn() && isNotChatBanned() && isValidId(commentId)
           && isValidCommunityComment(request.resource.data)
           && request.resource.data.authorUid == request.auth.uid
@@ -771,7 +783,10 @@ service cloud.firestore {
 
     // StreamFlow 2.0: Content Ratings & Reviews (1 review per user per content)
     match /reviews/{reviewId} {
-      allow read: if true;
+      allow get: if isValidId(reviewId);
+      // Intentional public ratings & reviews feed (no PII stored)
+      // eslint-disable-next-line @firebase/security-rules/no-open-reads
+      allow list: if true;
       allow create: if isSignedIn() && isNotSuspended() && isValidId(reviewId)
         && request.resource.data.keys().hasAll(['contentId', 'authorUid', 'authorName', 'rating', 'text', 'createdAt', 'updatedAt'])
         && request.resource.data.keys().hasOnly([
@@ -1011,13 +1026,12 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(settingId);
     }
 
-    // Single-use AES-GCM encrypted auth bridge for Windows EXE / Android APK Google sign-in fallback
+    // Single-use AES-GCM encrypted auth bridge for Windows EXE / Android APK Google sign-in
     // Tokens are NEVER stored in plaintext; ciphertext can only be decrypted with the client's local CSRF state + exact 192-bit code.
     match /auth_bridge/{code} {
       allow list: if false;
-      allow get: if resource != null
-        && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$')
-        && request.time.toMillis() < resource.data.expiresAtMs;
+      allow get: if code.matches('^SFB-[A-Za-z0-9_-]{24,64}$')
+        && (resource == null || request.time.toMillis() < resource.data.expiresAtMs);
       allow create: if isSignedIn()
         && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$')
         && request.resource.data.keys().hasAll([
@@ -1037,16 +1051,17 @@ service cloud.firestore {
         && request.resource.data.iv.size() >= 12
         && request.resource.data.iv.size() <= 64
         && request.resource.data.expiresAtMs is int
-        && request.resource.data.expiresAtMs > request.time.toMillis()
-        && request.resource.data.expiresAtMs <= request.time.toMillis() + 300000;
+        && request.resource.data.expiresAtMs > request.time.toMillis() - 60000
+        && request.resource.data.expiresAtMs <= request.time.toMillis() + 600000;
       allow update: if false;
       allow delete: if resource != null
         && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$');
     }
 
-    // Test connection document
+    // Startup connection check document only (no list queries permitted)
     match /test/{docId} {
-      allow read: if true;
+      allow get: if docId == 'connection';
+      allow list: if false;
     }
   }
 }

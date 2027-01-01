@@ -250,6 +250,8 @@ export function playMechanicalKeySound(
   }
 }
 
+let lastCursorSoundAt = 0;
+
 /**
  * Plays a themed sound effect matching the selected custom cursor on click/tap.
  */
@@ -259,6 +261,10 @@ export function playCursorClickSound(
 ): void {
   const prefs = getStoredSfxPrefs();
   if (!force && !prefs.cursorSoundEnabled) return;
+
+  const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (!force && nowMs - lastCursorSoundAt < 45) return;
+  lastCursorSoundAt = nowMs;
 
   const ctx = getAudioContext();
   if (!ctx) return;

@@ -74,6 +74,10 @@ for (const perm of [
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.VIBRATE",
   "android.permission.WAKE_LOCK",
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+  "android.permission.RECEIVE_BOOT_COMPLETED",
 ]) {
   if (!manifest.includes(perm)) {
     manifest = manifest.replace(
@@ -119,7 +123,7 @@ manifest = manifest.replace(/android:screenOrientation="[^"]*"/g, 'android:scree
 
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
-// 3. Ensure wide Android compatibility & v27.03 (versionCode 2703) in build.gradle
+// 3. Ensure wide Android compatibility & v27.05 (versionCode 2705) in build.gradle
 if (fs.existsSync(variablesGradlePath)) {
   let vars = fs.readFileSync(variablesGradlePath, "utf8");
   vars = vars.replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 26");
@@ -131,9 +135,9 @@ if (fs.existsSync(buildGradlePath)) {
   if (!gradle.includes('applicationId "com.auracine.app"')) {
     gradle = gradle.replace(/applicationId\s+"[^"]+"/, 'applicationId "com.auracine.app"');
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode 2703");
-  gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "27.03"');
+  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode 2705");
+  gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "27.05"');
   fs.writeFileSync(buildGradlePath, gradle, "utf8");
 }
 
-console.log("[AuraCine] Configured v27.03 AndroidManifest.xml (TV, Notifications, Deep-Link Auth) & 3D Icons.");
+console.log("[AuraCine] Configured v27.05 AndroidManifest.xml (TV, Notifications, Background Media, Deep-Link Auth) & 3D Icons.");

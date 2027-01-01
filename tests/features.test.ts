@@ -153,7 +153,7 @@ describe("Static security rules invariants", () => {
   });
 });
 
-describe("Custom cursor themes & v27.03 release metadata", () => {
+describe("Custom cursor themes & v27.05 release metadata", () => {
   it("defines 22 unique themed cursors with burst palettes and sound keys", () => {
     assert.ok(CURSOR_THEMES.length >= 22);
     const ids = new Set(CURSOR_THEMES.map((t) => t.id));
@@ -165,14 +165,15 @@ describe("Custom cursor themes & v27.03 release metadata", () => {
     }
   });
 
-  it("matches APP_VERSION 27.03 across version.json and configure-android.mjs", () => {
-    assert.equal(APP_VERSION, "27.03");
-    assert.equal(APP_BUILD, 2703);
+  it("matches APP_VERSION 27.05 across version.json and configure-android.mjs", () => {
+    assert.equal(APP_VERSION, "27.05");
+    assert.equal(APP_BUILD, 2705);
     const versionJson = JSON.parse(fs.readFileSync(path.resolve("public/version.json"), "utf8"));
-    assert.equal(versionJson.version, "27.03");
-    assert.equal(versionJson.build, 2703);
+    assert.equal(versionJson.version, "27.05");
+    assert.equal(versionJson.build, 2705);
     const androidCfg = fs.readFileSync(path.resolve("scripts/configure-android.mjs"), "utf8");
-    assert.ok(androidCfg.includes("versionCode 2703"));
-    assert.ok(androidCfg.includes('versionName "27.03"'));
+    assert.ok(androidCfg.includes("versionCode 2705"));
+    assert.ok(androidCfg.includes('versionName "27.05"'));
+    assert.ok(androidCfg.includes("android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"));
   });
 });

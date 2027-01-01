@@ -44,6 +44,8 @@ import {
 } from "@/src/lib/playlists";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
 import musicAmbientBackdrop from "@/src/assets/images/music_ambient_backdrop_1795705631530.jpg";
+import { isNativePlatform } from "@/src/lib/apiConfig";
+import { LocalNotifications } from "@capacitor/local-notifications";
 
 const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5];
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -420,6 +422,14 @@ export default function MusicPlayerModal({
       });
       navigator.mediaSession.setActionHandler("previoustrack", handlePrev);
       navigator.mediaSession.setActionHandler("nexttrack", handleNext);
+      navigator.mediaSession.setActionHandler("seekbackward", (details) => {
+        const offset = details.seekOffset || 10;
+        commitAudioSeek(Math.max(0, (audioRef.current?.currentTime || 0) - offset));
+      });
+      navigator.mediaSession.setActionHandler("seekforward", (details) => {
+        const offset = details.seekOffset || 10;
+        commitAudioSeek((audioRef.current?.currentTime || 0) + offset);
+      });
       navigator.mediaSession.setActionHandler("seekto", (details) => {
         if (typeof details.seekTime === "number") {
           commitAudioSeek(details.seekTime);
@@ -434,12 +444,86 @@ export default function MusicPlayerModal({
         navigator.mediaSession.setActionHandler("pause", null);
         navigator.mediaSession.setActionHandler("previoustrack", null);
         navigator.mediaSession.setActionHandler("nexttrack", null);
+        navigator.mediaSession.setActionHandler("seekbackward", null);
+        navigator.mediaSession.setActionHandler("seekforward", null);
         navigator.mediaSession.setActionHandler("seekto", null);
       } catch {
         // ignore
       }
     };
   }, [item, isOpen, handlePrev, handleNext, commitAudioSeek]);
+
+  // Keep phone lock-screen / OS media flyout playbackState & timeline bar in sync
+  useEffect(() => {
+    if (!item || !isOpen || typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+      if (
+        typeof navigator.mediaSession.setPositionState === "function" &&
+        Number.isFinite(duration) &&
+        duration > 0 &&
+        Number.isFinite(currentTime) &&
+        currentTime >= 0 &&
+        currentTime <= duration
+      ) {
+        navigator.mediaSession.setPositionState({
+          duration,
+          playbackRate: audioRef.current?.playbackRate || 1,
+          position: currentTime,
+        });
+      }
+    } catch {
+      // ignore unsupported MediaSession position calls
+    }
+  }, [item, isOpen, isPlaying, duration, currentTime]);
+
+  // Keep a live native Android notification updated when music plays in background
+  useEffect(() => {
+    if (!isNativePlatform() || !item || !isOpen) return;
+    const MUSIC_NOTIF_ID = 904201;
+
+    const pushBgNotice = () => {
+      if (!isPlaying) return;
+      void LocalNotifications.schedule({
+        notifications: [
+          {
+            id: MUSIC_NOTIF_ID,
+            title: `🎵 ${item.title}`,
+            body: `${item.artist || "StreamFlow"} · Reproduciendo en segundo plano`,
+            ongoing: true,
+            autoCancel: false,
+            schedule: { at: new Date(Date.now() + 80) },
+          },
+        ],
+      }).catch(() => {});
+    };
+
+    const clearBgNotice = () => {
+      void LocalNotifications.cancel({ notifications: [{ id: MUSIC_NOTIF_ID }] }).catch(() => {});
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && isPlaying) {
+        pushBgNotice();
+      } else if (document.visibilityState === "visible") {
+        clearBgNotice();
+      }
+    };
+
+    if (isPlaying && document.visibilityState === "hidden") {
+      pushBgNotice();
+    } else if (!isPlaying) {
+      clearBgNotice();
+    }
+
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearBgNotice();
+    };
+  }, [item, isOpen, isPlaying]);
 
   if (!item || !isOpen) return null;
 
@@ -682,8 +766,35 @@ export default function MusicPlayerModal({
           exit={{ scale: 0.95, opacity: 0, y: 14 }}
           transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xl bg-[#09090b]/94 border border-white/12 rounded-3xl p-5 sm:p-7 shadow-[0_24px_90px_rgba(0,0,0,0.95)] space-y-5 relative overflow-hidden backdrop-blur-2xl"
+          className="w-full max-w-xl bg-[#09090b]/94 border border-white/15 rounded-3xl p-5 sm:p-7 shadow-[0_28px_100px_rgba(0,0,0,0.96)] space-y-5 relative overflow-hidden backdrop-blur-2xl"
         >
+          {/* Ambient Animated Blurred Cover Aura Backdrop */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <img
+              src={coverSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              className={cn(
+                "w-full h-full object-cover scale-125 blur-3xl transition-all duration-1000",
+                isPlaying ? "opacity-30 saturate-150" : "opacity-12 saturate-100"
+              )}
+            />
+            <div
+              className={cn(
+                "absolute -top-24 -left-20 w-72 h-72 rounded-full bg-fuchsia-500/25 blur-3xl transition-opacity duration-700",
+                isPlaying ? "opacity-90 animate-pulse" : "opacity-25"
+              )}
+            />
+            <div
+              className={cn(
+                "absolute -bottom-24 -right-20 w-72 h-72 rounded-full bg-cyan-400/25 blur-3xl transition-opacity duration-700",
+                isPlaying ? "opacity-90 animate-pulse" : "opacity-25"
+              )}
+              style={{ animationDelay: "650ms" }}
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/72 to-black/92" />
+          </div>
+
           <div className="relative z-10 space-y-5">
             {/* Top Bar */}
             <div className="flex items-center justify-between gap-2">
@@ -924,22 +1035,40 @@ export default function MusicPlayerModal({
                 </div>
               </div>
             ) : (
-              /* Spinning Vinyl Visualizer */
-              <div className="flex flex-col items-center justify-center py-2 gap-4">
+              /* Spinning Neon Vinyl Visualizer */
+              <div className="flex flex-col items-center justify-center py-2 gap-5">
                 <div className="relative">
+                  {/* Expanding pulse rings while playing */}
+                  {isPlaying && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="absolute -inset-4 rounded-full border border-fuchsia-400/45 animate-ping"
+                        style={{ animationDuration: "2.4s" }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute -inset-7 rounded-full border border-cyan-400/30 animate-ping"
+                        style={{ animationDuration: "3.1s", animationDelay: "550ms" }}
+                      />
+                    </>
+                  )}
+                  {/* Glowing neon gradient aura ring */}
                   <div
-                    className={`absolute -inset-6 rounded-full bg-white/12 blur-2xl transition-opacity duration-700 ${
-                      isPlaying ? "opacity-100 animate-soft-pulse" : "opacity-20"
-                    }`}
+                    className={cn(
+                      "absolute -inset-2.5 rounded-full blur-md transition-opacity duration-700 bg-gradient-to-tr from-fuchsia-500 via-cyan-400 to-amber-400",
+                      isPlaying ? "opacity-80 animate-vinyl-spin" : "opacity-15"
+                    )}
+                    style={{ animationPlayState: isPlaying ? "running" : "paused", animationDuration: "6s" }}
                   />
                   <div
-                    className="w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-black border-4 border-white/15 p-4 shadow-2xl relative flex items-center justify-center animate-vinyl-spin"
+                    className="w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-[#050507] border-2 border-white/25 p-4 shadow-[0_0_55px_rgba(168,85,247,0.35)] relative flex items-center justify-center animate-vinyl-spin"
                     style={{ animationPlayState: isPlaying ? "running" : "paused" }}
                   >
-                    <div className="absolute inset-3 rounded-full border border-white/12 pointer-events-none" />
-                    <div className="absolute inset-7 rounded-full border border-white/8 pointer-events-none" />
-                    <div className="absolute inset-11 rounded-full border border-white/20 pointer-events-none" />
-                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-white/30 relative">
+                    <div className="absolute inset-2.5 rounded-full border border-white/14 pointer-events-none" />
+                    <div className="absolute inset-6 rounded-full border border-cyan-300/15 pointer-events-none" />
+                    <div className="absolute inset-10 rounded-full border border-fuchsia-300/22 pointer-events-none" />
+                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-white/45 relative shadow-2xl">
                       <img
                         src={coverSrc}
                         alt={item.title}
@@ -948,20 +1077,40 @@ export default function MusicPlayerModal({
                         onError={() => setCoverFailed(true)}
                         draggable={false}
                       />
-                      <div className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-black border-2 border-white/80" />
+                      <div className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-black border-2 border-white/90 shadow-inner" />
                     </div>
                   </div>
                 </div>
 
-                {/* Equalizer Bars */}
-                <div className="flex items-end justify-center gap-1.5 h-6">
-                  {[0, 120, 240, 80, 180, 60, 210, 150, 40].map((delay, idx) => (
+                {/* Reactive 18-Bar Neon Frequency Spectrum Visualizer */}
+                <div className="flex items-end justify-center gap-1 sm:gap-1.5 h-10 px-3">
+                  {[
+                    { d: 0, h: "h-6" },
+                    { d: 90, h: "h-8" },
+                    { d: 180, h: "h-10" },
+                    { d: 45, h: "h-7" },
+                    { d: 150, h: "h-9" },
+                    { d: 240, h: "h-10" },
+                    { d: 120, h: "h-7" },
+                    { d: 30, h: "h-9" },
+                    { d: 210, h: "h-10" },
+                    { d: 75, h: "h-8" },
+                    { d: 195, h: "h-10" },
+                    { d: 15, h: "h-7" },
+                    { d: 165, h: "h-9" },
+                    { d: 255, h: "h-8" },
+                    { d: 105, h: "h-10" },
+                    { d: 60, h: "h-6" },
+                    { d: 225, h: "h-8" },
+                    { d: 135, h: "h-5" },
+                  ].map((bar, idx) => (
                     <span
                       key={idx}
-                      className={`w-1 rounded-full bg-gradient-to-t from-zinc-500 to-white transition-all ${
-                        isPlaying ? "h-5 animate-eq-bar" : "h-1.5 opacity-30"
-                      }`}
-                      style={isPlaying ? { animationDelay: `${delay}ms` } : undefined}
+                      className={cn(
+                        "w-1.5 rounded-full bg-gradient-to-t from-fuchsia-500 via-cyan-300 to-white transition-all duration-300 shadow-[0_0_10px_rgba(34,211,238,0.55)]",
+                        isPlaying ? `${bar.h} animate-eq-bar` : "h-1.5 opacity-25 shadow-none"
+                      )}
+                      style={isPlaying ? { animationDelay: `${bar.d}ms` } : undefined}
                     />
                   ))}
                 </div>
@@ -1062,7 +1211,7 @@ export default function MusicPlayerModal({
                       />
                     </div>
                     <div
-                      className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-zinc-300 to-white pointer-events-none"
+                      className="absolute left-0 h-1.5 rounded-full bg-gradient-to-r from-fuchsia-500 via-cyan-400 to-white pointer-events-none shadow-[0_0_12px_rgba(34,211,238,0.65)]"
                       style={{ width: `${playedPercent}%` }}
                     />
                     <input

@@ -11,7 +11,7 @@ import {
   updateProfile,
   UserCredential,
 } from "firebase/auth";
-import { doc, deleteDoc, getDoc, setDoc } from "firebase/firestore";
+import { doc, deleteDoc, getDocFromServer, setDoc } from "firebase/firestore";
 import { auth, db, googleProvider } from "@/src/lib/firebase";
 import { apiUrl, getBridgeWebUrl, isNativePlatform, isTauriDesktop } from "@/src/lib/apiConfig";
 import { openExternalUrlNative } from "@/src/lib/rustBridge";
@@ -145,7 +145,7 @@ async function createFirestoreBridgeCode(params: {
   mode: ApkAuthMode;
 }): Promise<{ code: string; expiresInSeconds: number }> {
   const code = generateBridgeCode();
-  const ttlSeconds = 120;
+  const ttlSeconds = 300;
   const expiresAtMs = Date.now() + ttlSeconds * 1000;
   const { ciphertext, iv, stateHash } = await encryptBridgePayload(code, params.state, {
     idToken: params.idToken,
@@ -175,7 +175,7 @@ async function consumeFirestoreBridgeCode(
     );
   }
   const ref = doc(db, "auth_bridge", code);
-  const snap = await getDoc(ref);
+  const snap = await getDocFromServer(ref);
   if (!snap.exists()) {
     throw new Error("Código temporal inválido, expirado o ya utilizado.");
   }
@@ -257,8 +257,30 @@ export async function exchangeApkBridgeCode(
     throw new Error("Estado de verificación OAuth expirado. Inicia el flujo nuevamente desde la app.");
   }
 
-  // 1. Try direct Express backend first if available
-  let serverExplicitReject: string | null = null;
+  // 1. Try AES-GCM-256 encrypted single-use Firestore bridge first (works identically on Windows EXE, APK & custom domains)
+  let firestoreErrorMsg = "";
+  try {
+    const payload = await consumeFirestoreBridgeCode(code, state);
+    clearPendingBridgeState();
+    return payload;
+  } catch (fsErr) {
+    const rawMsg = fsErr instanceof Error ? fsErr.message : String(fsErr);
+    if (
+      rawMsg.includes("verificación de seguridad") ||
+      rawMsg.includes("expiró") ||
+      rawMsg.includes("incompleto") ||
+      rawMsg.includes("credenciales válidas") ||
+      rawMsg.includes("Formato de código")
+    ) {
+      throw new Error(rawMsg);
+    }
+    firestoreErrorMsg =
+      rawMsg.includes("permission-denied") || rawMsg.includes("Missing or insufficient permissions")
+        ? "El código temporal ya expiró o fue utilizado. Genera uno nuevo desde el navegador."
+        : rawMsg;
+  }
+
+  // 2. Fallback: Express backend exchange (for codes minted by server memory)
   try {
     const { res, isJson, body } = await fetchJsonWithTimeout(
       apiUrl("/api/auth/bridge/exchange"),
@@ -279,31 +301,18 @@ export async function exchangeApkBridgeCode(
     }
 
     if (res.status === 400 && isJson && typeof body.error === "string") {
-      // Server may not know codes minted by the Firestore fallback, so still try Firestore!
-      serverExplicitReject = body.error;
+      throw new Error(body.error);
     }
-  } catch {
-    // Fall through to encrypted Firestore bridge fallback
+  } catch (apiErr) {
+    const apiMsg = apiErr instanceof Error ? apiErr.message : "";
+    if (apiMsg && !apiMsg.toLowerCase().includes("abort") && !apiMsg.toLowerCase().includes("fetch")) {
+      throw new Error(apiMsg);
+    }
   }
 
-  // 2. Fallback: encrypted single-use Firestore bridge (works on Windows EXE & Android APK even if API host is offline/static)
-  try {
-    const payload = await consumeFirestoreBridgeCode(code, state);
-    clearPendingBridgeState();
-    return payload;
-  } catch (fsErr) {
-    const fsMsg = fsErr instanceof Error ? fsErr.message : "";
-    if (
-      fsMsg.includes("verificación de seguridad") ||
-      fsMsg.includes("expiró") ||
-      fsMsg.includes("inválido")
-    ) {
-      throw new Error(fsMsg);
-    }
-    throw new Error(
-      serverExplicitReject || fsMsg || "Código temporal inválido, expirado o ya utilizado."
-    );
-  }
+  throw new Error(
+    firestoreErrorMsg || "Código temporal inválido, expirado o ya utilizado. Genera uno nuevo."
+  );
 }
 
 export async function applyGoogleTokensToSession(
@@ -486,8 +495,32 @@ export async function completeGoogleBridgeInWebBrowser(
     throw new Error("No se pudieron obtener las credenciales temporales de Google.");
   }
 
-  let apiErrorDetail = "";
-  // 1. Try Express backend first
+  // 1. Primary: AES-GCM-256 encrypted single-use Firestore bridge (works reliably across dev, pre, custom domain, Windows EXE & Android APK)
+  let fsErrorDetail = "";
+  try {
+    const created = await createFirestoreBridgeCode({
+      uid: result.user.uid,
+      idToken: idToken || undefined,
+      accessToken: accessToken || undefined,
+      state,
+      mode,
+    });
+    const params = new URLSearchParams({ code: created.code, state });
+    return {
+      deepLink: `com.auracine.app://auth?${params.toString()}`,
+      code: created.code,
+      email: result.user.email || "",
+      expiresInSeconds: created.expiresInSeconds,
+    };
+  } catch (fsErr) {
+    const rawMsg = fsErr instanceof Error ? fsErr.message : String(fsErr);
+    fsErrorDetail =
+      rawMsg.includes("permission-denied") || rawMsg.includes("Missing or insufficient permissions")
+        ? "No se pudo guardar el código temporal por permisos o reloj desincronizado."
+        : rawMsg;
+  }
+
+  // 2. Fallback: Express backend bridge
   try {
     const { res, isJson, body } = await fetchJsonWithTimeout(
       apiUrl("/api/auth/bridge/create"),
@@ -513,32 +546,17 @@ export async function completeGoogleBridgeInWebBrowser(
       };
     }
 
-    apiErrorDetail =
+    const apiErrorDetail =
       (isJson && typeof body.error === "string" ? body.error : "") || `HTTP ${res.status}`;
-  } catch (err) {
-    apiErrorDetail = err instanceof Error ? err.message : "Servidor API no disponible";
-  }
-
-  // 2. Automatic fallback: AES-GCM-256 encrypted single-use Firestore bridge
-  try {
-    const created = await createFirestoreBridgeCode({
-      uid: result.user.uid,
-      idToken: idToken || undefined,
-      accessToken: accessToken || undefined,
-      state,
-      mode,
-    });
-    const params = new URLSearchParams({ code: created.code, state });
-    return {
-      deepLink: `com.auracine.app://auth?${params.toString()}`,
-      code: created.code,
-      email: result.user.email || "",
-      expiresInSeconds: created.expiresInSeconds,
-    };
-  } catch (fsErr) {
-    const fsMsg = fsErr instanceof Error ? fsErr.message : String(fsErr);
     throw new Error(
-      `No se pudo generar el código temporal de sesión (${apiErrorDetail || fsMsg}).`
+      `No se pudo generar el código temporal de sesión (${apiErrorDetail || fsErrorDetail}).`
+    );
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : fsErrorDetail;
+    throw new Error(
+      errMsg.includes("No se pudo generar")
+        ? errMsg
+        : `No se pudo generar el código temporal de sesión (${fsErrorDetail || errMsg}).`
     );
   }
 }

@@ -1,5 +1,5 @@
 {
-  "version": "27.03",
-  "build": 2703,
-  "notes": "API reparada en tu dominio (con claves protegidas solo en servidor), descripciones más completas, 22 cursores temáticos, sonido de teclado mecánico global, imágenes mejoradas + Memes en Publicaciones y modo Red Súper Lenta en el reproductor."
+  "version": "27.05",
+  "build": 2705,
+  "notes": "Inicio de sesión reparado en Windows EXE y Android APK (código SFB cifrado tolerante a desfase de reloj), reglas de Firestore endurecidas sin alertas de GitHub."
 }

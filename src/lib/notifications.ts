@@ -373,17 +373,72 @@ export function sendBrowserNotification(
   if (typeof Notification === "undefined" || Notification.permission !== "granted") {
     return false;
   }
-  try {
-    new Notification(title, {
-      body,
-      tag: tag || `auracine-${Date.now()}`,
-      silent: false,
-    });
+  const notifTag = tag || `auracine-${Date.now()}`;
+  const fallbackShow = () => {
+    try {
+      const n = new Notification(title, {
+        body,
+        icon: "/pwa-192x192.png",
+        badge: "/pwa-192x192.png",
+        tag: notifTag,
+        silent: false,
+        data: extra,
+      });
+      n.onclick = () => {
+        try {
+          window.focus();
+          n.close();
+        } catch {
+          // ignore
+        }
+      };
+    } catch (err) {
+      console.warn("Could not display browser notification:", err);
+    }
+  };
+
+  if ("serviceWorker" in navigator) {
+    void navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        const activeReg = reg?.active ? reg : null;
+        if (activeReg) {
+          return activeReg.showNotification(title, {
+            body,
+            icon: "/pwa-192x192.png",
+            badge: "/pwa-192x192.png",
+            tag: notifTag,
+            renotify: true,
+            requireInteraction: false,
+            silent: false,
+            data: extra,
+          } as NotificationOptions);
+        }
+        return navigator.serviceWorker.ready
+          .then((readyReg) =>
+            readyReg.showNotification(title, {
+              body,
+              icon: "/pwa-192x192.png",
+              badge: "/pwa-192x192.png",
+              tag: notifTag,
+              renotify: true,
+              requireInteraction: false,
+              silent: false,
+              data: extra,
+            } as NotificationOptions)
+          )
+          .catch(() => {
+            fallbackShow();
+          });
+      })
+      .catch(() => {
+        fallbackShow();
+      });
     return true;
-  } catch (err) {
-    console.warn("Could not display browser notification:", err);
-    return false;
   }
+
+  fallbackShow();
+  return true;
 }
 
 export function registerNativeNotificationTapHandler(
@@ -609,12 +664,12 @@ export function buildCatalogNotifications(
 
   // Real app version / new features notification
   if (prefs.announcements !== false) {
-    const verId = "app_release_v27_03";
+    const verId = "app_release_v27_05";
     if (!dismissed.has(verId)) {
       notifications.push({
         id: verId,
-        title: "StreamFlow v27.03 activa",
-        body: "Nuevos cursores (22 estilos), teclado mecánico global, Memes y zoom de imágenes en Publicaciones, y modo Red Súper Lenta.",
+        title: "StreamFlow v27.05 activa",
+        body: "Inicio de sesión en Windows y APK reparado (código SFB tolerante a desfase de reloj) y reglas de seguridad de Firestore limpias sin alertas.",
         kind: "announcement",
         timestamp: Date.now() - 90000,
       });

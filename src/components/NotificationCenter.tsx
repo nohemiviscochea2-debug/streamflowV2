@@ -25,6 +25,7 @@ import {
   dismissNotification,
   markAllNotificationsAsRead,
   requestBrowserNotificationPermission,
+  sendBrowserNotification,
   dismissNotificationPrompt,
   isPromptDismissed,
   formatRelativeTime,
@@ -63,6 +64,7 @@ export default function NotificationCenter({
   );
   const [showFloatingPrompt, setShowFloatingPrompt] = useState(false);
   const [liveToast, setLiveToast] = useState<LiveToastEvent | null>(null);
+  const [testSent, setTestSent] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -153,6 +155,24 @@ export default function NotificationCenter({
     setShowFloatingPrompt(false);
   };
 
+  const handleTestNotification = async () => {
+    if (browserPerm !== "granted") {
+      const next = await requestBrowserNotificationPermission();
+      setBrowserPerm(next);
+      setShowFloatingPrompt(false);
+      if (next !== "granted") return;
+    }
+    const ok = sendBrowserNotification(
+      "StreamFlow · Prueba",
+      "Las notificaciones instantáneas están funcionando correctamente.",
+      `auracine-test-notif-${Date.now()}`
+    );
+    if (ok) {
+      setTestSent(true);
+      window.setTimeout(() => setTestSent(false), 2600);
+    }
+  };
+
   const togglePref = (key: keyof NotificationPrefs) => {
     const next = { ...prefs, [key]: !(prefs[key] ?? true) };
     setPrefs(next);
@@ -197,6 +217,20 @@ export default function NotificationCenter({
                   <h3 className="text-sm font-bold text-white">Notificaciones</h3>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleTestNotification()}
+                    className={cn(
+                      "text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors px-2 py-0.5 rounded-lg border",
+                      testSent
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-white/12 bg-white/5 hover:bg-white/10 text-zinc-200 hover:text-white"
+                    )}
+                    title="Enviar notificación de prueba"
+                  >
+                    <BellRing className="w-3 h-3" />
+                    <span>{testSent ? "Enviada" : "Probar"}</span>
+                  </button>
                   {unreadCount > 0 && (
                     <button
                       type="button"

@@ -449,6 +449,9 @@ export function getAuthErrorMessage(error: unknown): string {
   if (msg.includes("auth/operation-not-allowed")) {
     return "El acceso con correo y contraseña no está habilitado aún en la consola de Firebase para este proyecto.";
   }
+  if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) {
+    return "El código temporal expiró, ya fue usado o tu reloj de Windows está desincronizado. Genera un código nuevo e inténtalo de nuevo.";
+  }
   return error instanceof Error ? error.message : "No se pudo completar la operación de cuenta.";
 }
 

@@ -1,5 +1,5 @@
-export const APP_VERSION = "27.03";
-export const APP_BUILD = 2703;
+export const APP_VERSION = "27.05";
+export const APP_BUILD = 2705;
 
 const INSTALLED_VERSION_KEY = "streamflow_installed_version_v1";
 const UPDATE_EVENT = "streamflow_update_available";
