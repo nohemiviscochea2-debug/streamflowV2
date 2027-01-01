@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: "URL oficial de AuraCine (por defecto https://streamflow.edgeone.dev)"
+        description: "URL oficial de AuraCine"
         required: false
-        default: "https://streamflow.edgeone.dev"
+        default: "https://ais-pre-qtmqoc3da2mptuanvzvg5u-915008182.us-east1.run.app"
 
 permissions:
   contents: read
@@ -65,7 +65,7 @@ jobs:
 
       - name: Build AuraCine Web Bundle
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://ais-pre-qtmqoc3da2mptuanvzvg5u-915008182.us-east1.run.app' }}
         run: npm run build
 
       - name: Initialize & Configure Capacitor Android (Phone + Tablet + TV)

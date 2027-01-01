@@ -119,7 +119,7 @@ manifest = manifest.replace(/android:screenOrientation="[^"]*"/g, 'android:scree
 
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
-// 3. Ensure wide Android compatibility & v1.2 (versionCode 12) in build.gradle
+// 3. Ensure wide Android compatibility & v27.03 (versionCode 2703) in build.gradle
 if (fs.existsSync(variablesGradlePath)) {
   let vars = fs.readFileSync(variablesGradlePath, "utf8");
   vars = vars.replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 26");
@@ -131,9 +131,9 @@ if (fs.existsSync(buildGradlePath)) {
   if (!gradle.includes('applicationId "com.auracine.app"')) {
     gradle = gradle.replace(/applicationId\s+"[^"]+"/, 'applicationId "com.auracine.app"');
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode 12");
-  gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "1.2"');
+  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode 2703");
+  gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "27.03"');
   fs.writeFileSync(buildGradlePath, gradle, "utf8");
 }
 
-console.log("[AuraCine] Configured v1.2 AndroidManifest.xml (TV, Notifications, Deep-Link Auth) & 3D Icons.");
+console.log("[AuraCine] Configured v27.03 AndroidManifest.xml (TV, Notifications, Deep-Link Auth) & 3D Icons.");

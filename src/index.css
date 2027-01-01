@@ -79,9 +79,11 @@ html[data-season="christmas"] {
 
 html[data-season="christmas"] body {
   background-image:
-    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(220, 38, 38, 0.2), transparent 65%),
-    radial-gradient(ellipse 55% 45% at 10% 85%, rgba(16, 185, 129, 0.16), transparent 65%),
-    radial-gradient(ellipse 50% 40% at 92% 75%, rgba(251, 191, 36, 0.11), transparent 65%);
+    radial-gradient(ellipse 80% 42% at 50% -4%, rgba(220, 38, 38, 0.28), transparent 64%),
+    radial-gradient(ellipse 52% 48% at 4% 10%, rgba(16, 185, 129, 0.2), transparent 60%),
+    radial-gradient(ellipse 52% 48% at 96% 12%, rgba(251, 191, 36, 0.16), transparent 60%),
+    radial-gradient(ellipse 60% 46% at 12% 88%, rgba(16, 185, 129, 0.18), transparent 65%),
+    radial-gradient(ellipse 54% 44% at 90% 82%, rgba(220, 38, 38, 0.14), transparent 65%);
   background-attachment: fixed;
 }
 
@@ -102,8 +104,9 @@ html[data-season="new_year"] {
 
 html[data-season="new_year"] body {
   background-image:
-    radial-gradient(ellipse 70% 38% at 50% 0%, rgba(245, 158, 11, 0.18), transparent 65%),
-    radial-gradient(ellipse 50% 40% at 88% 85%, rgba(253, 230, 138, 0.1), transparent 65%);
+    radial-gradient(ellipse 78% 42% at 50% -4%, rgba(245, 158, 11, 0.26), transparent 64%),
+    radial-gradient(ellipse 46% 42% at 12% 14%, rgba(253, 230, 138, 0.14), transparent 60%),
+    radial-gradient(ellipse 50% 44% at 88% 82%, rgba(253, 230, 138, 0.13), transparent 65%);
   background-attachment: fixed;
 }
 
@@ -124,8 +127,10 @@ html[data-season="halloween"] {
 
 html[data-season="halloween"] body {
   background-image:
-    radial-gradient(ellipse 70% 40% at 50% 0%, rgba(147, 51, 234, 0.2), transparent 68%),
-    radial-gradient(ellipse 55% 45% at 15% 88%, rgba(249, 115, 22, 0.15), transparent 65%);
+    radial-gradient(ellipse 78% 44% at 50% -2%, rgba(147, 51, 234, 0.28), transparent 66%),
+    radial-gradient(ellipse 48% 40% at 8% 12%, rgba(126, 34, 206, 0.18), transparent 60%),
+    radial-gradient(ellipse 58% 48% at 16% 88%, rgba(249, 115, 22, 0.2), transparent 64%),
+    radial-gradient(ellipse 50% 40% at 92% 78%, rgba(234, 88, 12, 0.12), transparent 62%);
   background-attachment: fixed;
 }
 
@@ -308,9 +313,34 @@ html[data-season="cinema_night"] body {
 }
 
 .season-banner {
-  background-color: rgba(var(--aura-accent-rgb), 0.14);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    115deg,
+    rgba(var(--aura-accent-rgb), 0.22) 0%,
+    rgba(10, 10, 14, 0.86) 52%,
+    color-mix(in srgb, var(--aura-season-secondary, #fbbf24) 18%, rgba(10, 10, 14, 0.88)) 100%
+  );
   border-color: var(--aura-accent-border);
-  box-shadow: 0 8px 28px rgba(var(--aura-accent-rgb), 0.16);
+  box-shadow:
+    0 12px 34px rgba(var(--aura-accent-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.season-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.12) 48%,
+    rgba(253, 230, 138, 0.1) 52%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  animation: seasonBannerSheen 6.5s ease-in-out infinite;
 }
 
 /* Dynamic Theme Utility Helpers (zero !important hacks) */
@@ -647,34 +677,91 @@ input[type="range"]::-webkit-slider-thumb:hover {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
+    filter: brightness(1.18);
   }
   50% {
-    opacity: 0.42;
-    transform: scale(0.84);
+    opacity: 0.48;
+    transform: scale(0.86);
+    filter: brightness(0.82);
+  }
+}
+
+@keyframes seasonBulbGlowAlt {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.06);
+    filter: brightness(1.25);
+  }
+}
+
+@keyframes seasonGarlandSway {
+  0%, 100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes seasonBannerSheen {
+  0%, 35% {
+    transform: translateX(-120%);
+  }
+  65%, 100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes seasonSpotlightSweep {
+  0%, 100% {
+    opacity: 0.18;
+    transform: rotate(-4deg) scale(1);
+  }
+  50% {
+    opacity: 0.34;
+    transform: rotate(3deg) scale(1.04);
   }
 }
 
 .season-light-bulb {
-  animation: seasonBulbTwinkle 1.9s ease-in-out infinite;
+  animation: seasonBulbTwinkle 1.85s ease-in-out infinite;
+}
+
+.season-light-bulb-alt {
+  animation: seasonBulbGlowAlt 2.35s ease-in-out infinite;
+}
+
+.season-bauble-sway {
+  transform-origin: top center;
+  animation: seasonGarlandSway 4.2s ease-in-out infinite;
+}
+
+.season-spotlight {
+  transform-origin: top center;
+  animation: seasonSpotlightSweep 7.5s ease-in-out infinite;
 }
 
 @keyframes seasonShimmerLine {
   0% {
-    opacity: 0.65;
+    opacity: 0.68;
     filter: brightness(0.95);
   }
   50% {
     opacity: 1;
-    filter: brightness(1.3);
+    filter: brightness(1.38);
   }
   100% {
-    opacity: 0.65;
+    opacity: 0.68;
     filter: brightness(0.95);
   }
 }
 
 .season-shimmer-line {
-  animation: seasonShimmerLine 2.6s ease-in-out infinite;
+  animation: seasonShimmerLine 2.4s ease-in-out infinite;
 }
 
 @keyframes tvReticlePulse {
@@ -742,34 +829,102 @@ input[type="range"]::-webkit-slider-thumb:hover {
   }
 }
 
-/* Automatic Custom Cursor (strictly desktop fine-pointer only; never on touch/APK/TV) */
-@media (pointer: fine) and (hover: hover) {
-  html[data-custom-cursor="active"],
-  html[data-custom-cursor="active"] body,
-  html[data-custom-cursor="active"] a,
-  html[data-custom-cursor="active"] button,
-  html[data-custom-cursor="active"] [role="button"],
-  html[data-custom-cursor="active"] label,
-  html[data-custom-cursor="active"] select,
-  html[data-custom-cursor="active"] input[type="range"],
-  html[data-custom-cursor="active"] input[type="checkbox"],
-  html[data-custom-cursor="active"] input[type="radio"] {
-    cursor: none !important;
-  }
+/* Automatic Custom Cursor (attribute is only set by JS on mouse/pen events, never on touch/video) */
+html[data-custom-cursor="active"],
+html[data-custom-cursor="active"] body,
+html[data-custom-cursor="active"] a,
+html[data-custom-cursor="active"] button,
+html[data-custom-cursor="active"] [role="button"],
+html[data-custom-cursor="active"] label,
+html[data-custom-cursor="active"] select,
+html[data-custom-cursor="active"] input[type="range"],
+html[data-custom-cursor="active"] input[type="checkbox"],
+html[data-custom-cursor="active"] input[type="radio"] {
+  cursor: none !important;
+}
 
-  html[data-custom-cursor="active"] input[type="text"],
-  html[data-custom-cursor="active"] input[type="search"],
-  html[data-custom-cursor="active"] input[type="email"],
-  html[data-custom-cursor="active"] input[type="password"],
-  html[data-custom-cursor="active"] input[type="url"],
-  html[data-custom-cursor="active"] input[type="number"],
-  html[data-custom-cursor="active"] textarea {
-    cursor: text !important;
-  }
+html[data-custom-cursor="active"] input[type="text"],
+html[data-custom-cursor="active"] input[type="search"],
+html[data-custom-cursor="active"] input[type="email"],
+html[data-custom-cursor="active"] input[type="password"],
+html[data-custom-cursor="active"] input[type="url"],
+html[data-custom-cursor="active"] input[type="number"],
+html[data-custom-cursor="active"] textarea {
+  cursor: text !important;
+}
 
-  html[data-custom-cursor="active"] iframe {
-    cursor: auto !important;
+html[data-custom-cursor="active"] iframe {
+  cursor: auto !important;
+}
+
+/* Themed Cursor Trails & Radial Click Bursts */
+@keyframes cursorTrailFade {
+  0% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1);
   }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translateY(-10px) scale(0.35);
+  }
+}
+
+.cursor-trail-fade {
+  animation: cursorTrailFade 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes cursorBurstParticle {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--burst-dx, 32px), var(--burst-dy, -32px)) scale(0.25) rotate(var(--burst-rot, 120deg));
+  }
+}
+
+.cursor-burst-particle {
+  animation: cursorBurstParticle 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Chat & Post Typing Sparks + Active Glow Border */
+@keyframes typingSparkPop {
+  0% {
+    opacity: 0.95;
+    transform: translateY(0) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.2);
+  }
+}
+
+.typing-spark-pop {
+  animation: typingSparkPop 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes seasonAuroraDrift {
+  0%, 100% {
+    transform: translateX(-8%) scaleY(1);
+    opacity: 0.38;
+  }
+  50% {
+    transform: translateX(8%) scaleY(1.16);
+    opacity: 0.62;
+  }
+}
+
+.season-aurora-ribbon {
+  animation: seasonAuroraDrift 9s ease-in-out infinite;
+}
+
+/* Hide distracting floating overlays during video playback (clean phone/PC theater mode) */
+html[data-watching-video="true"] .season-aurora-ribbon,
+html[data-watching-video="true"] .season-corner-accents,
+html[data-watching-video="true"] .seasonal-canvas-layer,
+html[data-watching-video="true"] .notif-floating-prompt {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

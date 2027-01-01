@@ -13,6 +13,8 @@ import CustomCursor from "./components/CustomCursor";
 import StarfieldBackground from "./components/StarfieldBackground";
 import BrandLogo from "./components/BrandLogo";
 import SplashLoader from "./components/SplashLoader";
+import AppUpdateBanner from "./components/AppUpdateBanner";
+import GlobalTypingSound from "./components/GlobalTypingSound";
 import { SeasonalCanvasOverlay } from "./components/SeasonalOverlay";
 import { startSeasonalSync } from "./lib/seasonal";
 import { getCatalogSnapshot, subscribeToCatalog } from "./lib/catalogCache";
@@ -540,6 +542,8 @@ export default function App() {
         <SplashLoader ready={catalogReady} />
         <StarfieldBackground />
         <SeasonalCanvasOverlay />
+        <AppUpdateBanner />
+        <GlobalTypingSound />
         <CustomCursor />
         <Router>
           <AppRoutes user={user} authLoading={authLoading} logout={logout} />

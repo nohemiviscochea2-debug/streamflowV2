@@ -67,6 +67,7 @@ import { formatUserPublicId } from "@/src/lib/firebase";
 import { cn, parseImageUrl } from "@/src/lib/utils";
 import cinemaDefaultPoster from "@/src/assets/images/cinema_default_poster_1795705631182.jpg";
 import musicVinylCover from "@/src/assets/images/music_vinyl_cover_1795705629701.jpg";
+import { useTypingFx, TypingSparksOverlay, KeyboardSoundToggle } from "@/src/components/TypingFxInput";
 
 interface ChatFriendsModalProps {
   isOpen: boolean;
@@ -143,6 +144,7 @@ export default function ChatFriendsModal({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true);
+  const typingFx = useTypingFx();
   const myFriendCode = useMemo(() => formatUserPublicId(user?.uid), [user?.uid]);
 
   useEffect(() => {
@@ -1477,8 +1479,9 @@ export default function ChatFriendsModal({
                       {/* Composer */}
                       <form
                         onSubmit={handleSend}
-                        className="p-2.5 sm:p-3 border-t border-white/10 bg-[#0a0a0c] flex items-center gap-1.5 sm:gap-2 pb-[calc(0.65rem+env(safe-area-inset-bottom))] sm:pb-3 shrink-0"
+                        className="relative p-2.5 sm:p-3 border-t border-white/10 bg-[#0a0a0c] flex items-center gap-1.5 sm:gap-2 pb-[calc(0.65rem+env(safe-area-inset-bottom))] sm:pb-3 shrink-0"
                       >
+                        <TypingSparksOverlay sparks={typingFx.sparks} />
                         <button
                           type="button"
                           onClick={() => {
@@ -1518,6 +1521,7 @@ export default function ChatFriendsModal({
                           type="text"
                           value={draft}
                           onChange={(e) => setDraft(e.target.value)}
+                          onKeyDown={typingFx.onKeyDown}
                           placeholder={
                             !isCommunityActive && activeFriendship?.blockedBy
                               ? "Conversación bloqueada"
@@ -1528,7 +1532,20 @@ export default function ChatFriendsModal({
                               : "Escribe un mensaje..."
                           }
                           disabled={!isCommunityActive && Boolean(activeFriendship?.blockedBy)}
-                          className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-black border border-white/15 focus:border-white/50 text-sm text-white placeholder:text-zinc-500 outline-none disabled:opacity-40"
+                          style={
+                            typingFx.isTyping
+                              ? {
+                                  borderColor: typingFx.accentColor,
+                                  boxShadow: `0 0 18px ${typingFx.accentColor}55`,
+                                }
+                              : undefined
+                          }
+                          className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-black border border-white/15 focus:border-white/50 text-sm text-white placeholder:text-zinc-500 outline-none disabled:opacity-40 transition-all duration-150"
+                        />
+                        <KeyboardSoundToggle
+                          enabled={typingFx.soundEnabled}
+                          onToggle={typingFx.toggleKeyboardSound}
+                          className="hidden sm:flex w-11 h-11"
                         />
                         <button
                           type="submit"

@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: "URL oficial de StreamFlow (por defecto https://streamflow.edgeone.dev)"
+        description: "URL oficial de StreamFlow"
         required: false
-        default: "https://streamflow.edgeone.dev"
+        default: "https://ais-pre-qtmqoc3da2mptuanvzvg5u-915008182.us-east1.run.app"
 
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
 
       - name: Build StreamFlow Web Bundle
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://ais-pre-qtmqoc3da2mptuanvzvg5u-915008182.us-east1.run.app' }}
         run: npm run build
 
       - name: Run Rust unit tests (src-tauri)
@@ -67,7 +67,7 @@ jobs:
       - name: Build StreamFlow Windows EXE (NSIS & MSI)
         if: github.event_name != 'pull_request'
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://streamflow.edgeone.dev' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || 'https://ais-pre-qtmqoc3da2mptuanvzvg5u-915008182.us-east1.run.app' }}
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis,msi
 
       - name: Collect EXE artifacts

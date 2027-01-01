@@ -22,9 +22,15 @@ import {
 } from "@/src/types";
 
 export const POST_CATEGORIES: PostCategory[] = [
+  "Memes",
+  "Humor",
+  "Reacciones",
+  "Fan Art",
+  "Edits",
   "Recomendación",
   "Reseña",
   "Debate",
+  "Spoilers",
   "Noticias",
   "Música",
   "General",

@@ -39,6 +39,7 @@ import {
 } from "@/src/lib/firebase";
 import { useAccentTheme } from "@/src/lib/theme";
 import { useCustomCursorPref } from "@/src/lib/cursorPref";
+import CursorSettingsCard from "./CursorSettingsCard";
 import {
   signInOrLinkWithGoogleSmart,
   signInWithEmailSmart,
@@ -1294,38 +1295,8 @@ export default function AccountModal({
                       </div>
                     </div>
 
-                    {/* Custom Cursor Preference Card */}
-                    <div className="p-5 sm:p-6 rounded-2xl bg-[#0c0c0f] border border-white/12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="flex items-start gap-3.5">
-                        <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
-                          <MousePointer2 className="w-5 h-5" />
-                        </div>
-                        <div className="space-y-1">
-                          <h4 className="text-sm sm:text-base font-black text-white">
-                            Cursor personalizable ·{" "}
-                            {customCursorEnabled ? "Activo" : "Desactivado"}
-                          </h4>
-                          <p className="text-xs text-zinc-400">
-                            {customCursorEnabled
-                              ? "Muestra el puntero animado de StreamFlow. Desactívalo para usar tu cursor normal del sistema."
-                              : "Estás usando tu cursor normal del sistema en toda la aplicación."}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={toggleCustomCursor}
-                        aria-pressed={customCursorEnabled}
-                        className={cn(
-                          "px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 min-h-[44px]",
-                          customCursorEnabled
-                            ? "accent-bg accent-fg"
-                            : "bg-white/10 hover:bg-white/18 border border-white/15 text-white"
-                        )}
-                      >
-                        {customCursorEnabled ? "Desactivar cursor" : "Activar cursor"}
-                      </button>
-                    </div>
+                    {/* Themed Custom Cursors, Effects, Mechanical Keyboard & App Updater */}
+                    <CursorSettingsCard />
 
                     {!user ? (
                       <div className="p-5 sm:p-8 rounded-2xl bg-[#0c0c0f] border border-white/12 space-y-6">

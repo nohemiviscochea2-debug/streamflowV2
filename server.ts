@@ -1756,15 +1756,15 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
         interaction = await ai.interactions.create({
           model: "gemini-helium",
           system_instruction:
-            "Eres el catalogador experto de StreamFlow · AuraCine. Usa Google Search para verificar el título oficial, año real, categoría exacta y sinopsis real en español (sin spoilers mayores). Responde ÚNICAMENTE con un objeto JSON válido sin texto extra.",
+            "Eres el redactor y catalogador experto de StreamFlow · AuraCine. Usa Google Search para verificar datos reales (título oficial, año, estudio/director, reparto o banda principal, géneros y premisa). Redacta descripciones RICAS, completas y envolventes en español (2 a 3 párrafos bien redactados, entre 110 y 220 palabras, sin spoilers del final): incluye premisa central, atmósfera/estilo, protagonistas o temas clave y por qué vale la pena verla o escucharla. Responde ÚNICAMENTE con un objeto JSON válido sin texto extra.",
           input: `Verifica en catálogos reales el título "${titleQuery}" y devuelve un JSON con exactamente estas claves:
 {
   "title": "título oficial más conocido en español o internacional",
-  "description": "sinopsis real en español, 2 a 4 oraciones sin spoilers",
+  "description": "descripción completa, atractiva y detallada en español (2 a 3 párrafos, 110 a 220 palabras, sin spoilers mayores; incluye contexto, premisa, estilo, ritmo y motivo para verla)",
   "category": "uno de: Movies | Series | Música | Anime | Doramas | Documentales | Animación",
   "type": "uno de: movie | series | music",
   "year": "año real de estreno de 4 dígitos o cadena vacía",
-  "tags": ["entre 3 y 6 etiquetas o géneros reales en español"],
+  "tags": ["entre 4 y 8 etiquetas o géneros reales en español"],
   "suggestedPosterKeyword": "título oficial exacto en inglés o idioma original para buscar su portada"
 }`,
           tools: [{ type: "google_search" }],
@@ -1777,8 +1777,8 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
         interaction = await ai.interactions.create({
           model: "gemini-helium",
           system_instruction:
-            "Eres un catalogador experto de cine, series, anime y música para StreamFlow · AuraCine. Responde siempre en español con datos reales y sin spoilers mayores.",
-          input: `Analiza el título "${titleQuery}" y devuelve su ficha estructurada con título oficial, sinopsis breve real en español, categoría exacta, tipo (movie, series o music), año de estreno (4 dígitos), etiquetas y palabra clave oficial en inglés para buscar portada.`,
+            "Eres un redactor editorial experto en cine, series, anime, doramas y música para StreamFlow · AuraCine. Escribe descripciones completas y envolventes en español (2 a 3 párrafos, 110 a 220 palabras, sin spoilers del final) con premisa, tono, personajes o estilo y atractivo para el público.",
+          input: `Analiza el título "${titleQuery}" y devuelve su ficha estructurada con título oficial, descripción larga y detallada en español (2 a 3 párrafos completos), categoría exacta, tipo (movie, series o music), año de estreno (4 dígitos), etiquetas y palabra clave oficial en inglés para buscar portada.`,
           store: false,
           generation_config: { thinking_level: "low" },
           response_format: {
@@ -1864,7 +1864,7 @@ app.post("/api/ai/metadata", async (req: Request, res: Response) => {
         source: isGrounded ? "gemini-grounded" : "gemini-helium",
         data: {
           title: String(parsed.title || animeDetails?.officialTitle || titleQuery).slice(0, 200),
-          description: String(parsed.description || animeDetails?.synopsis || "").slice(0, 3000),
+          description: String(parsed.description || animeDetails?.synopsis || "").slice(0, 4500),
           category,
           type,
           year:
@@ -2495,7 +2495,7 @@ app.post(
       badge: episodeNumber ? `CAP. ${episodeNumber}` : type === "series" ? "SERIE HD" : category.toUpperCase().slice(0, 12),
       accentHex: style === "anime" ? "#ef4444" : style === "cyber" ? "#22d3ee" : style === "thriller" ? "#f59e0b" : "#ef4444",
       secondaryHex: style === "cyber" ? "#a855f7" : style === "minimal" ? "#e4e4e7" : "#f97316",
-      scenePrompt: `Epic YouTube 16:9 widescreen thumbnail artwork for "${finalTitle}"${episodeNumber ? ` episode ${episodeNumber} "${finalEpTitle}"` : ""}, category ${category}, style ${style}, dramatic rim lighting, ultra crisp cinematic composition, high contrast, no text, no watermarks, no logos. ${finalSynopsis.slice(0, 260)}`,
+      scenePrompt: `Studio-grade Netflix/YouTube key-art widescreen 16:9 illustration for "${finalTitle}"${episodeNumber ? ` episode ${episodeNumber} "${finalEpTitle}"` : ""}, genre ${category}, art style ${style}, rule-of-thirds hero composition on the right with clean dark atmospheric negative space on the left for typography, volumetric rim lighting, anamorphic depth of field, rich cinematic color grading, ultra sharp detail, 8k concept art feel, NO text, NO letters, NO logos, NO watermarks. ${finalSynopsis.slice(0, 300)}`,
     };
 
     const providersUsed: string[] = [];
@@ -2506,8 +2506,8 @@ app.post(
         const gRes = await geminiAi.interactions.create({
           model: "gemini-helium",
           system_instruction:
-            "Eres director de arte experto en miniaturas virales estilo YouTube (16:9) para cine, anime, series y doramas. Responde SOLO con JSON válido en español. No inventes spoilers falsos.",
-          input: `Diseña el concepto visual para la miniatura 16:9 de:
+            "Eres director de arte senior especializado en portadas cinematográficas y miniaturas virales 16:9 estilo Netflix/YouTube para cine, anime, series y doramas. Responde SOLO con JSON válido en español. No inventes spoilers falsos.",
+          input: `Diseña el concepto visual profesional para la miniatura 16:9 de:
 Título: ${finalTitle}
 Categoría: ${category}
 Año: ${finalYear || "N/A"}
@@ -2522,7 +2522,7 @@ Devuelve exactamente:
   "badge": "insignia corta (ej. CAP. 12, ESTRENO, 4K, FINAL)",
   "accentHex": "color hex vibrante acorde al tono",
   "secondaryHex": "color hex secundario complementario",
-  "scenePrompt": "detailed English visual prompt for an image generator describing lighting, atmosphere, subject silhouette/action, NO text, NO letters, NO logos, 16:9 YouTube thumbnail framing"
+  "scenePrompt": "ultra-detailed studio-grade English visual prompt for a 16:9 widescreen streaming key-art thumbnail: rule-of-thirds hero framing on right side, clean dark negative space on left for title overlay, volumetric rim lighting, lens depth of field, cinematic color grading, rich textures, zero text, zero letters, zero logos, zero watermarks"
 }`,
           store: false,
           generation_config: { thinking_level: "low" },

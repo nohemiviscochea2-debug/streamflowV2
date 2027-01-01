@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { patchUserProfileInCloud } from "@/src/lib/userProfileSync";
 
+export type NetworkMode = "auto" | "saver" | "ultra";
+
 const DATA_SAVER_KEY = "auracine_data_saver";
+const NETWORK_MODE_KEY = "auracine_network_mode_v1";
 const DATA_SAVER_EVENT = "auracine_data_saver_change";
 
 interface NetworkInfoLike {
@@ -12,31 +15,44 @@ interface NetworkInfoLike {
   removeEventListener?: (type: string, cb: () => void) => void;
 }
 
-export function readDataSaverPreference(): boolean {
-  if (typeof window === "undefined") return false;
+export function readNetworkMode(): NetworkMode {
+  if (typeof window === "undefined") return "auto";
   try {
+    const mode = localStorage.getItem(NETWORK_MODE_KEY);
+    if (mode === "auto" || mode === "saver" || mode === "ultra") return mode;
     const raw = localStorage.getItem(DATA_SAVER_KEY);
-    if (raw !== null) return raw === "true";
+    if (raw === "true") return "saver";
+    if (raw === "false") return "auto";
     const nav = navigator as Navigator & { connection?: NetworkInfoLike };
-    if (nav.connection?.saveData) return true;
     const eff = nav.connection?.effectiveType;
-    return eff === "slow-2g" || eff === "2g" || eff === "3g";
+    if (eff === "slow-2g" || eff === "2g") return "ultra";
+    if (nav.connection?.saveData || eff === "3g") return "saver";
+    return "auto";
   } catch {
-    return false;
+    return "auto";
   }
 }
 
-export function setDataSaverPreference(enabled: boolean, syncCloud = true): void {
+export function readDataSaverPreference(): boolean {
+  return readNetworkMode() !== "auto";
+}
+
+export function setNetworkModePreference(mode: NetworkMode, syncCloud = true): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(DATA_SAVER_KEY, String(enabled));
-    window.dispatchEvent(new CustomEvent(DATA_SAVER_EVENT, { detail: enabled }));
+    localStorage.setItem(NETWORK_MODE_KEY, mode);
+    localStorage.setItem(DATA_SAVER_KEY, String(mode !== "auto"));
+    window.dispatchEvent(new CustomEvent<NetworkMode>(DATA_SAVER_EVENT, { detail: mode }));
     if (syncCloud) {
-      void patchUserProfileInCloud({ dataSaverEnabled: enabled });
+      void patchUserProfileInCloud({ dataSaverEnabled: mode !== "auto" });
     }
   } catch {
     // ignore
   }
+}
+
+export function setDataSaverPreference(enabled: boolean, syncCloud = true): void {
+  setNetworkModePreference(enabled ? "saver" : "auto", syncCloud);
 }
 
 export function useNetworkQuality() {
@@ -48,17 +64,17 @@ export function useNetworkQuality() {
     const nav = navigator as Navigator & { connection?: NetworkInfoLike };
     return nav.connection?.effectiveType || "4g";
   });
-  const [dataSaver, setDataSaverState] = useState<boolean>(() => readDataSaverPreference());
+  const [networkMode, setNetworkModeState] = useState<NetworkMode>(() => readNetworkMode());
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
     const onSaverChange = (e: Event) => {
-      const custom = e as CustomEvent<boolean>;
-      if (typeof custom.detail === "boolean") {
-        setDataSaverState(custom.detail);
+      const custom = e as CustomEvent<NetworkMode | boolean>;
+      if (custom.detail === "auto" || custom.detail === "saver" || custom.detail === "ultra") {
+        setNetworkModeState(custom.detail);
       } else {
-        setDataSaverState(readDataSaverPreference());
+        setNetworkModeState(readNetworkMode());
       }
     };
 
@@ -89,16 +105,22 @@ export function useNetworkQuality() {
     effectiveType === "2g" ||
     effectiveType === "3g";
 
+  const dataSaver = networkMode !== "auto";
+
   const toggleDataSaver = useCallback(() => {
-    setDataSaverPreference(!readDataSaverPreference(), true);
+    const cur = readNetworkMode();
+    const next: NetworkMode = cur === "auto" ? "saver" : cur === "saver" ? "ultra" : "auto";
+    setNetworkModePreference(next, true);
   }, []);
 
   return {
     online,
     effectiveType,
     isSlowConnection,
+    networkMode,
     dataSaver,
     toggleDataSaver,
+    setNetworkMode: (mode: NetworkMode) => setNetworkModePreference(mode, true),
     setDataSaver: (val: boolean) => setDataSaverPreference(val, true),
   };
 }

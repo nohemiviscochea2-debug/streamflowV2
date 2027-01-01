@@ -7,6 +7,8 @@ import { getActiveSubtitleCue, parseSubtitles } from "../src/lib/subtitles.ts";
 import { computeTargetPlaybackTime } from "../src/lib/watchParty.ts";
 import { buildReviewId, calculateRatingStats } from "../src/lib/reviews.ts";
 import { classifyHistoryGroup } from "../src/lib/history.ts";
+import { CURSOR_THEMES } from "../src/lib/cursorPref.ts";
+import { APP_BUILD, APP_VERSION } from "../src/lib/appVersion.ts";
 import type { ContentReview } from "../src/types.ts";
 
 describe("Offline Library eligibility policy", () => {
@@ -148,5 +150,29 @@ describe("Static security rules invariants", () => {
     assert.ok(rules.includes("allow read, write: if false;"));
     assert.ok(rules.includes("request.auth != null"));
     assert.ok(rules.includes("request.resource.size"));
+  });
+});
+
+describe("Custom cursor themes & v27.03 release metadata", () => {
+  it("defines 22 unique themed cursors with burst palettes and sound keys", () => {
+    assert.ok(CURSOR_THEMES.length >= 22);
+    const ids = new Set(CURSOR_THEMES.map((t) => t.id));
+    assert.equal(ids.size, CURSOR_THEMES.length);
+    for (const theme of CURSOR_THEMES) {
+      assert.ok(theme.label.length > 0);
+      assert.ok(theme.burstColors.length >= 2);
+      assert.ok(theme.sound.length > 0);
+    }
+  });
+
+  it("matches APP_VERSION 27.03 across version.json and configure-android.mjs", () => {
+    assert.equal(APP_VERSION, "27.03");
+    assert.equal(APP_BUILD, 2703);
+    const versionJson = JSON.parse(fs.readFileSync(path.resolve("public/version.json"), "utf8"));
+    assert.equal(versionJson.version, "27.03");
+    assert.equal(versionJson.build, 2703);
+    const androidCfg = fs.readFileSync(path.resolve("scripts/configure-android.mjs"), "utf8");
+    assert.ok(androidCfg.includes("versionCode 2703"));
+    assert.ok(androidCfg.includes('versionName "27.03"'));
   });
 });

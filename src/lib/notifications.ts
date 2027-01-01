@@ -539,17 +539,87 @@ export function buildCatalogNotifications(
         ? item.addedAt
         : Date.now();
 
+    const seasonCount = Math.max(
+      Number(item.seasonCount || 0),
+      Array.isArray(item.seasonInfo) ? item.seasonInfo.length : 0
+    );
+    const hasSeason2 = seasonCount > 1 || Boolean(item.animeDetails?.hasSequel);
+
     notifications.push({
       id,
-      title: isMusic ? `Nueva música: ${item.title}` : `Estreno: ${item.title}`,
+      title: isMusic
+        ? `Nueva música: ${item.title}`
+        : hasSeason2
+        ? `¡Temporada ${Math.max(2, seasonCount)} disponible!: ${item.title}`
+        : `Estreno: ${item.title}`,
       body: isMusic
         ? `${item.artist ? `${item.artist} · ` : ""}Lista para escuchar en StreamFlow.`
+        : hasSeason2
+        ? `${item.category}${item.animeDetails?.totalEpisodes ? ` · ${item.animeDetails.totalEpisodes} ep.` : ""} Ya puedes ver la continuación.`
         : `${item.type === "series" ? "Serie" : "Película"} · ${item.category}${item.year ? ` (${item.year})` : ""}.`,
       kind: isMusic ? "music" : "release",
       timestamp: addedMs,
       contentItem: item,
     });
   });
+
+  // Real seasonal celebration notice when an active event is on
+  if (prefs.announcements !== false && typeof window !== "undefined") {
+    try {
+      const seasonRaw = window.localStorage.getItem("auracine_seasonal_event_v1");
+      if (seasonRaw) {
+        const parsed = JSON.parse(seasonRaw) as {
+          mode?: string;
+          eventId?: string;
+          bannerMessage?: string;
+        };
+        const seasonId = parsed?.eventId || "none";
+        const seasonLabels: Record<string, string> = {
+          christmas: "Especial de Navidad",
+          new_year: "Gala de Año Nuevo",
+          halloween: "Noche de Halloween",
+          valentine: "Especial de San Valentín",
+          day_of_dead: "Día de Muertos",
+          st_patrick: "Especial de San Patricio",
+          carnival: "Modo Carnaval y Fiesta",
+          spring: "Temporada de Primavera",
+          summer: "Especial de Verano",
+          autumn: "Temporada de Otoño",
+          cinema_night: "Noche de Cine",
+        };
+        if (parsed?.mode !== "off" && seasonId !== "none" && seasonLabels[seasonId]) {
+          const id = `season_active_${seasonId}`;
+          if (!dismissed.has(id)) {
+            notifications.push({
+              id,
+              title: seasonLabels[seasonId],
+              body:
+                parsed.bannerMessage ||
+                "Animaciones, efectos y decoración especial activos en toda la aplicación.",
+              kind: "announcement",
+              timestamp: Date.now() - 45000,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore malformed localStorage
+    }
+  }
+
+  // Real app version / new features notification
+  if (prefs.announcements !== false) {
+    const verId = "app_release_v27_03";
+    if (!dismissed.has(verId)) {
+      notifications.push({
+        id: verId,
+        title: "StreamFlow v27.03 activa",
+        body: "Nuevos cursores (22 estilos), teclado mecánico global, Memes y zoom de imágenes en Publicaciones, y modo Red Súper Lenta.",
+        kind: "announcement",
+        timestamp: Date.now() - 90000,
+      });
+    }
+  }
 
   if (prefs.account) {
     const acctId = isSignedIn ? "account_security_ready" : "account_guest_notice";

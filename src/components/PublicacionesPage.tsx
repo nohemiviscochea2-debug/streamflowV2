@@ -21,6 +21,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import SubpageShell from "@/src/components/SubpageShell";
+import { useTypingFx, TypingSparksOverlay, KeyboardSoundToggle } from "@/src/components/TypingFxInput";
 import { auth, checkIsCurrentUserAdmin, getAuthErrorMessage, googleProvider } from "@/src/lib/firebase";
 import {
   POST_CATEGORIES,
@@ -75,6 +76,7 @@ interface PostCardProps {
   onRequireSignIn: () => void;
   onError: (msg: string) => void;
   onEditPost: (post: CommunityPost) => void;
+  onOpenImage: (url: string, alt: string) => void;
 }
 
 function PostCard({
@@ -84,6 +86,7 @@ function PostCard({
   onRequireSignIn,
   onError,
   onEditPost,
+  onOpenImage,
 }: PostCardProps) {
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState<CommunityComment[]>([]);
@@ -91,6 +94,7 @@ function PostCard({
   const [replyingTo, setReplyingTo] = useState<{ commentId: string; authorName: string } | null>(null);
   const [postingComment, setPostingComment] = useState(false);
   const [busyLike, setBusyLike] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
 
   const likes = Array.isArray(post.likeUids) ? post.likeUids : [];
   const likedByMe = user ? likes.includes(user.uid) : false;
@@ -101,6 +105,8 @@ function PostCard({
     const unsub = subscribeToPostComments(post.id, setComments);
     return () => unsub();
   }, [showComments, post.id]);
+
+  const commentTypingFx = useTypingFx();
 
   const topLevelComments = useMemo(
     () => comments.filter((c) => !c.parentCommentId),
@@ -256,14 +262,26 @@ function PostCard({
           {post.text}
         </p>
 
-        {post.imageUrl && (
-          <div className="rounded-2xl overflow-hidden border border-white/10 bg-black">
+        {post.imageUrl && !imgFailed && (
+          <button
+            type="button"
+            onClick={() => onOpenImage(post.imageUrl!, post.title || `Publicación de ${post.authorName}`)}
+            className="w-full rounded-2xl overflow-hidden border border-white/12 bg-zinc-950 flex items-center justify-center cursor-zoom-in group"
+            aria-label="Ampliar imagen"
+          >
             <img
               src={post.imageUrl}
               alt={post.title || `Publicación de ${post.authorName}`}
               loading="lazy"
-              className="w-full max-h-[460px] object-cover"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="w-full max-h-[600px] object-contain transition-transform duration-200 group-hover:scale-[1.01]"
             />
+          </button>
+        )}
+        {post.imageUrl && imgFailed && (
+          <div className="rounded-2xl border border-white/10 bg-zinc-950 px-4 py-6 text-center text-xs text-zinc-400">
+            No se pudo cargar la imagen adjunta (enlace bloqueado o vencido).
           </div>
         )}
 
@@ -446,11 +464,13 @@ function PostCard({
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-2">
+              <div className="relative flex items-center gap-2">
+                <TypingSparksOverlay sparks={commentTypingFx.sparks} />
                 <input
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
+                  onKeyDown={commentTypingFx.onKeyDown}
                   maxLength={800}
                   placeholder={
                     user
@@ -459,7 +479,20 @@ function PostCard({
                         : "Escribe un comentario..."
                       : "Inicia sesión para comentar..."
                   }
-                  className="flex-1 h-11 px-3.5 rounded-xl bg-black border border-white/15 focus:border-white/45 text-xs text-white placeholder:text-zinc-500 outline-none"
+                  style={
+                    commentTypingFx.isTyping
+                      ? {
+                          borderColor: commentTypingFx.accentColor,
+                          boxShadow: `0 0 16px ${commentTypingFx.accentColor}50`,
+                        }
+                      : undefined
+                  }
+                  className="flex-1 h-11 px-3.5 rounded-xl bg-black border border-white/15 focus:border-white/45 text-xs text-white placeholder:text-zinc-500 outline-none transition-all duration-150"
+                />
+                <KeyboardSoundToggle
+                  enabled={commentTypingFx.soundEnabled}
+                  onToggle={commentTypingFx.toggleKeyboardSound}
+                  className="hidden sm:flex w-10 h-11"
                 />
                 <button
                   type="submit"
@@ -503,7 +536,9 @@ export default function PublicacionesPage() {
   const [catalogQuery, setCatalogQuery] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [compressing, setCompressing] = useState(false);
+  const [lightboxImg, setLightboxImg] = useState<{ url: string; alt: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const postTypingFx = useTypingFx();
 
   const showToast = (msg: string, type: "success" | "error" = "success") => {
     setToast({ text: msg, type });
@@ -728,19 +763,41 @@ export default function PublicacionesPage() {
                 </select>
               </div>
 
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                rows={3}
-                maxLength={2000}
-                placeholder="¿Qué película, serie o canción estás viendo o escuchando?"
-                className="w-full p-3.5 rounded-2xl bg-black border border-white/15 focus:border-white/45 text-sm text-white placeholder:text-zinc-500 outline-none resize-y"
-              />
+              <div className="relative">
+                <TypingSparksOverlay sparks={postTypingFx.sparks} />
+                <textarea
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={postTypingFx.onKeyDown}
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="¿Qué película, serie o canción estás viendo o escuchando?"
+                  style={
+                    postTypingFx.isTyping
+                      ? {
+                          borderColor: postTypingFx.accentColor,
+                          boxShadow: `0 0 20px ${postTypingFx.accentColor}50`,
+                        }
+                      : undefined
+                  }
+                  className="w-full p-3.5 pr-12 rounded-2xl bg-black border border-white/15 focus:border-white/45 text-sm text-white placeholder:text-zinc-500 outline-none resize-y transition-all duration-150"
+                />
+                <KeyboardSoundToggle
+                  enabled={postTypingFx.soundEnabled}
+                  onToggle={postTypingFx.toggleKeyboardSound}
+                  className="absolute top-2.5 right-2.5 w-8 h-8"
+                />
+              </div>
 
               {/* Image Preview */}
               {imageUrl && (
-                <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-black max-h-64">
-                  <img src={imageUrl} alt="Vista previa" className="w-full max-h-64 object-cover" />
+                <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-zinc-950 flex items-center justify-center max-h-80">
+                  <img
+                    src={imageUrl}
+                    alt="Vista previa"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-80 object-contain"
+                  />
                   <button
                     type="button"
                     onClick={() => setImageUrl("")}
@@ -918,7 +975,7 @@ export default function PublicacionesPage() {
               Aún no hay publicaciones en esta categoría
             </p>
             <p className="text-xs text-zinc-400">
-              Sé el primero en compartir una reseña o recomendar un título.
+              Sé el primero en compartir un meme, fan art, reseña o recomendación.
             </p>
           </div>
         ) : (
@@ -932,11 +989,41 @@ export default function PublicacionesPage() {
                 onRequireSignIn={handleSignIn}
                 onError={(msg) => showToast(msg, "error")}
                 onEditPost={handleStartEdit}
+                onOpenImage={(url, alt) => setLightboxImg({ url, alt })}
               />
             ))}
           </div>
         )}
       </div>
+
+      {/* Fullscreen Image Lightbox */}
+      <AnimatePresence>
+        {lightboxImg && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxImg(null)}
+            className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-md flex items-center justify-center p-4 cursor-zoom-out"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImg(null)}
+              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center justify-center cursor-pointer"
+              aria-label="Cerrar imagen"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxImg.url}
+              alt={lightboxImg.alt}
+              referrerPolicy="no-referrer"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl cursor-default"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Toast */}
       <AnimatePresence>

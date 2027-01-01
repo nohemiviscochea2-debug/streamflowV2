@@ -12,6 +12,13 @@ import {
   verifyFirebaseIdToken,
   verifyPinScrypt,
 } from "../server/security.ts";
+import {
+  constantTimeEqualString,
+  decryptBridgePayload,
+  encryptBridgePayload,
+  generateBridgeCode,
+  isValidBridgeCode,
+} from "../src/lib/bridgeCrypto.ts";
 
 function toBase64Url(input: Buffer | string): string {
   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : input;
@@ -233,3 +240,32 @@ describe("SecurityEventLog & sanitizePlainText", () => {
     assert.equal(entries[0].message, "evt-4");
   });
 });
+
+describe("Encrypted Firestore auth bridge crypto (AES-GCM-256)", () => {
+  it("generates strong SFB- codes, encrypts/decrypts with matching state, and blocks wrong state", async () => {
+    const code = generateBridgeCode();
+    assert.ok(isValidBridgeCode(code), `Invalid code format: ${code}`);
+    const state = "local_csrf_state_1234567890";
+
+    const encrypted = await encryptBridgePayload(code, state, {
+      idToken: "google_id_token_sample",
+      accessToken: "google_access_token_sample",
+      mode: "link",
+    });
+
+    assert.equal(encrypted.stateHash.length, 64);
+    assert.ok(!encrypted.ciphertext.includes("google_id_token_sample"));
+    assert.equal(constantTimeEqualString(encrypted.stateHash, encrypted.stateHash), true);
+    assert.equal(constantTimeEqualString(encrypted.stateHash, "0".repeat(64)), false);
+
+    const decrypted = await decryptBridgePayload(code, state, encrypted.ciphertext, encrypted.iv);
+    assert.equal(decrypted.idToken, "google_id_token_sample");
+    assert.equal(decrypted.accessToken, "google_access_token_sample");
+    assert.equal(decrypted.mode, "link");
+
+    await assert.rejects(() =>
+      decryptBridgePayload(code, "wrong_csrf_state_0987654321", encrypted.ciphertext, encrypted.iv)
+    );
+  });
+});
+

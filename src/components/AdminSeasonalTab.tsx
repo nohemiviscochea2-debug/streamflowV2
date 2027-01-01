@@ -22,7 +22,7 @@ import {
 import { SeasonalEventId, SeasonalScheduleRule } from "@/src/types";
 import { cn } from "@/src/lib/utils";
 import BrandLogo from "@/src/components/BrandLogo";
-import { SeasonalHeaderTrim } from "@/src/components/SeasonalOverlay";
+import { SeasonalEventIcon, SeasonalHeaderTrim } from "@/src/components/SeasonalOverlay";
 import { getFirestoreErrorMessage } from "@/src/lib/firebase";
 
 interface AdminSeasonalTabProps {
@@ -160,8 +160,15 @@ export default function AdminSeasonalTab({ showToast }: AdminSeasonalTabProps) {
       <div className="bg-[#0a0a0c] border border-white/12 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xl">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="text-2xl" aria-hidden="true">
-              {effectiveMeta.emoji}
+            <span
+              className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: `rgba(${effectiveMeta.accentRgb}, 0.2)`,
+                borderColor: `rgba(${effectiveMeta.accentRgb}, 0.48)`,
+                color: effectiveMeta.accentHex,
+              }}
+            >
+              <SeasonalEventIcon eventId={effectiveEventId} className="w-4 h-4" />
             </span>
             <h2 className="text-lg sm:text-xl font-black text-white">
               Celebraciones y Calendario Automático
@@ -234,8 +241,15 @@ export default function AdminSeasonalTab({ showToast }: AdminSeasonalTabProps) {
 
                 <div className="relative flex items-start justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-2xl leading-none shrink-0" aria-hidden="true">
-                      {ev.emoji}
+                    <span
+                      className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `rgba(${ev.accentRgb}, 0.16)`,
+                        borderColor: `rgba(${ev.accentRgb}, 0.4)`,
+                        color: ev.accentHex,
+                      }}
+                    >
+                      <SeasonalEventIcon eventId={ev.id} className="w-4 h-4" />
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-black text-white truncate">{ev.label}</p>
@@ -322,13 +336,23 @@ export default function AdminSeasonalTab({ showToast }: AdminSeasonalTabProps) {
 
               {selectedId !== "none" && (bannerText.trim() || selectedMeta.defaultBanner) ? (
                 <div
-                  className="px-3 py-2 rounded-xl border text-[11px] font-semibold text-white/95 flex items-center gap-2"
+                  className="mt-4 px-3 py-2.5 rounded-xl border text-[11px] font-semibold text-white/95 flex items-center gap-2.5"
                   style={{
-                    backgroundColor: `rgba(${selectedMeta.accentRgb}, 0.14)`,
-                    borderColor: `rgba(${selectedMeta.accentRgb}, 0.4)`,
+                    background: `linear-gradient(115deg, rgba(${selectedMeta.accentRgb}, 0.22), rgba(10,10,14,0.88))`,
+                    borderColor: `rgba(${selectedMeta.accentRgb}, 0.48)`,
+                    boxShadow: `0 6px 20px rgba(${selectedMeta.accentRgb}, 0.2)`,
                   }}
                 >
-                  <span>{selectedMeta.emoji}</span>
+                  <span
+                    className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `rgba(${selectedMeta.accentRgb}, 0.22)`,
+                      borderColor: `rgba(${selectedMeta.accentRgb}, 0.5)`,
+                      color: selectedMeta.accentHex,
+                    }}
+                  >
+                    <SeasonalEventIcon eventId={selectedId} className="w-3.5 h-3.5" />
+                  </span>
                   <span className="truncate">
                     {bannerText.trim() || selectedMeta.defaultBanner}
                   </span>

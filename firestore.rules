@@ -261,7 +261,7 @@ service cloud.firestore {
       return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
         && (!('authorPhotoURL' in data) || (data.authorPhotoURL is string && data.authorPhotoURL.size() <= 250000))
-        && data.category is string && data.category in ['Recomendación', 'Reseña', 'Debate', 'Noticias', 'Música', 'General']
+        && data.category is string && data.category in ['Memes', 'Humor', 'Reacciones', 'Fan Art', 'Edits', 'Recomendación', 'Reseña', 'Debate', 'Spoilers', 'Noticias', 'Música', 'General']
         && (!('title' in data) || (data.title is string && data.title.size() <= 120))
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 750000))
@@ -1009,6 +1009,39 @@ service cloud.firestore {
         && isValidSeasonalSettings(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eventId', 'bannerText', 'particlesEnabled', 'showGarland', 'autoScheduleEnabled', 'schedules', 'updatedBy', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // Single-use AES-GCM encrypted auth bridge for Windows EXE / Android APK Google sign-in fallback
+    // Tokens are NEVER stored in plaintext; ciphertext can only be decrypted with the client's local CSRF state + exact 192-bit code.
+    match /auth_bridge/{code} {
+      allow list: if false;
+      allow get: if resource != null
+        && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$')
+        && request.time.toMillis() < resource.data.expiresAtMs;
+      allow create: if isSignedIn()
+        && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$')
+        && request.resource.data.keys().hasAll([
+          'uid', 'stateHash', 'mode', 'ciphertext', 'iv', 'expiresAtMs'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'stateHash', 'mode', 'ciphertext', 'iv', 'expiresAtMs'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.stateHash is string
+        && request.resource.data.stateHash.size() == 64
+        && request.resource.data.mode in ['signin', 'link']
+        && request.resource.data.ciphertext is string
+        && request.resource.data.ciphertext.size() >= 16
+        && request.resource.data.ciphertext.size() <= 16000
+        && request.resource.data.iv is string
+        && request.resource.data.iv.size() >= 12
+        && request.resource.data.iv.size() <= 64
+        && request.resource.data.expiresAtMs is int
+        && request.resource.data.expiresAtMs > request.time.toMillis()
+        && request.resource.data.expiresAtMs <= request.time.toMillis() + 300000;
+      allow update: if false;
+      allow delete: if resource != null
+        && code.matches('^SFB-[A-Za-z0-9_-]{24,64}$');
     }
 
     // Test connection document

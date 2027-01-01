@@ -263,7 +263,19 @@ export interface CommunityMessage {
   createdAt: any;
 }
 
-export type PostCategory = "Recomendación" | "Reseña" | "Debate" | "Noticias" | "Música" | "General";
+export type PostCategory =
+  | "Memes"
+  | "Humor"
+  | "Reacciones"
+  | "Fan Art"
+  | "Edits"
+  | "Recomendación"
+  | "Reseña"
+  | "Debate"
+  | "Spoilers"
+  | "Noticias"
+  | "Música"
+  | "General";
 
 export interface CommunityPost {
   id: string;

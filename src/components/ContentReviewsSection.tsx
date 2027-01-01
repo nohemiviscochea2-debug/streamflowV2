@@ -14,6 +14,7 @@ import {
   startOrResumeDownload,
 } from "@/src/lib/offlineLibrary";
 import { cn } from "@/src/lib/utils";
+import { useTypingFx, TypingSparksOverlay, KeyboardSoundToggle } from "@/src/components/TypingFxInput";
 
 interface ContentReviewsSectionProps {
   item: ContentItem;
@@ -31,6 +32,7 @@ export default function ContentReviewsSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const typingFx = useTypingFx();
 
   const user = auth.currentUser;
   const offlineCheck = useMemo(
@@ -173,14 +175,29 @@ export default function ContentReviewsSection({
               <span>Contiene spoiler</span>
             </label>
           </div>
-          <div className="flex gap-2">
+          <div className="relative flex gap-2 items-center">
+            <TypingSparksOverlay sparks={typingFx.sparks} />
             <input
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onKeyDown={typingFx.onKeyDown}
               placeholder="Escribe tu opinión o reseña..."
               maxLength={1200}
-              className="flex-1 min-h-[42px] bg-[#0d0d11] border border-white/15 rounded-xl px-3 text-xs text-white"
+              style={
+                typingFx.isTyping
+                  ? {
+                      borderColor: typingFx.accentColor,
+                      boxShadow: `0 0 16px ${typingFx.accentColor}50`,
+                    }
+                  : undefined
+              }
+              className="flex-1 min-h-[42px] bg-[#0d0d11] border border-white/15 rounded-xl px-3 text-xs text-white outline-none transition-all duration-150"
+            />
+            <KeyboardSoundToggle
+              enabled={typingFx.soundEnabled}
+              onToggle={typingFx.toggleKeyboardSound}
+              className="hidden sm:flex w-10 h-[42px]"
             />
             <button
               type="submit"

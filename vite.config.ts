@@ -59,6 +59,7 @@ export default defineConfig(() => {
             /^\/api\//,
             /^\/assets\//,
             /^\/manifest\.webmanifest$/,
+            /^\/version\.json$/,
             /^\/sw\.js$/,
             /^\/publicaciones(\.html)?$/,
             /^\/soporte(\.html)?$/,

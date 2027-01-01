@@ -68,22 +68,9 @@ function ContentCard({
     }
   };
 
-  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (ev: MediaQueryListEvent) => setIsDesktop(ev.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  // Prefer 16:9 backdrop thumbnail on desktop YouTube mode; keep classic posterUrl on phone
+  // Prefer 16:9 backdrop thumbnail on both PC and phones (YouTube-style cover across all screens)
   const preferredRawUrl =
-    isYoutube && isDesktop && item.backdropUrl?.trim()
+    isYoutube && item.backdropUrl?.trim()
       ? item.backdropUrl.trim()
       : item.posterUrl || "";
   const driveId = extractGoogleDriveId(preferredRawUrl);
@@ -175,7 +162,7 @@ function ContentCard({
         className={cn(
           "relative w-full overflow-hidden shadow-lg bg-[#0a0a0c] border transition-all duration-200",
           isYoutube
-            ? "aspect-[2/3] rounded-2xl md:aspect-video md:rounded-xl"
+            ? "aspect-video rounded-xl"
             : aspect === "square"
             ? "aspect-square rounded-2xl"
             : "aspect-[2/3] rounded-2xl",
@@ -302,14 +289,9 @@ function ContentCard({
               </div>
             </div>
 
-            {/* Bottom-right duration / episode badge (desktop YouTube style) */}
+            {/* Bottom-right duration / episode badge (PC & phone YouTube style) */}
             {badgeText && (
-              <span
-                className={cn(
-                  "absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 backdrop-blur-sm border border-white/10 text-[10px] font-mono font-bold text-white tracking-wide z-10 pointer-events-none",
-                  isYoutube && "hidden md:inline-block"
-                )}
-              >
+              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 backdrop-blur-sm border border-white/10 text-[10px] font-mono font-bold text-white tracking-wide z-10 pointer-events-none">
                 {badgeText}
               </span>
             )}
@@ -327,34 +309,16 @@ function ContentCard({
         )}
       </div>
 
-      {/* Metadata Row: YouTube style ONLY on desktop; classic compact style on mobile */}
+      {/* Metadata Row: YouTube style on BOTH PC and phones */}
       {isYoutube ? (
-        <>
-          <div className="hidden md:flex pt-2.5 px-0.5 items-start gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-[11px] font-black text-zinc-100 shrink-0 mt-0.5">
-              {initialLetter}
-            </div>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <h3
-                className={cn(
-                  "font-bold text-sm transition-colors leading-snug line-clamp-2",
-                  isAdultLocked
-                    ? "text-zinc-500 blur-[4px] select-none"
-                    : "text-white group-hover:text-zinc-200"
-                )}
-                title={isAdultLocked ? "Contenido +18 protegido" : item.title}
-              >
-                {isAdultLocked ? "Contenido Adulto +18" : item.title}
-              </h3>
-              <p className="text-[11px] text-zinc-400 font-medium truncate">
-                {item.category || "Catálogo"} · {getTypeLabel()}
-              </p>
-            </div>
+        <div className="flex pt-2.5 px-0.5 items-start gap-2.5">
+          <div className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-[11px] font-black text-zinc-100 shrink-0 mt-0.5">
+            {initialLetter}
           </div>
-          <div className="md:hidden pt-2.5 px-0.5 space-y-0.5">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <h3
               className={cn(
-                "font-bold text-xs sm:text-sm transition-colors leading-snug line-clamp-1",
+                "font-bold text-sm transition-colors leading-snug line-clamp-2",
                 isAdultLocked
                   ? "text-zinc-500 blur-[4px] select-none"
                   : "text-white group-hover:text-zinc-200"
@@ -364,10 +328,10 @@ function ContentCard({
               {isAdultLocked ? "Contenido Adulto +18" : item.title}
             </h3>
             <p className="text-[11px] text-zinc-400 font-medium truncate">
-              {getTypeLabel()} · {item.category || "Catálogo"}
+              {item.category || "Catálogo"} · {getTypeLabel()}
             </p>
           </div>
-        </>
+        </div>
       ) : (
         <div className="pt-2.5 px-0.5 space-y-0.5">
           <h3

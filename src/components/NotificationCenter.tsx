@@ -79,6 +79,12 @@ export default function NotificationCenter({
   useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeToLiveToasts((msg) => {
+      if (
+        typeof document !== "undefined" &&
+        document.documentElement.dataset.watchingVideo === "true"
+      ) {
+        return;
+      }
       setLiveToast(msg);
       if (hideTimer) clearTimeout(hideTimer);
       hideTimer = setTimeout(() => setLiveToast(null), 6500);
@@ -400,7 +406,7 @@ export default function NotificationCenter({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-[9985] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/25 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
+            className="notif-floating-prompt fixed bottom-20 lg:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-[9985] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/25 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl flex items-center gap-3"
           >
             <div className="w-9 h-9 rounded-xl accent-bg accent-fg flex items-center justify-center shrink-0">
               {liveToast.kind === "music" ? (
@@ -451,7 +457,7 @@ export default function NotificationCenter({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-20 lg:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[9980] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/18 rounded-2xl p-4 shadow-2xl backdrop-blur-xl space-y-3"
+            className="notif-floating-prompt fixed bottom-20 lg:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[9980] sm:max-w-sm bg-[#0a0a0c]/95 border border-white/18 rounded-2xl p-4 shadow-2xl backdrop-blur-xl space-y-3"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">

@@ -3,6 +3,7 @@ import { User } from "firebase/auth";
 import { Home as HomeIcon, MessageSquareText, LifeBuoy, Scale, LogIn, LogOut, MousePointer2 } from "lucide-react";
 import BrandLogo from "@/src/components/BrandLogo";
 import CustomCursor from "@/src/components/CustomCursor";
+import GlobalTypingSound from "@/src/components/GlobalTypingSound";
 import {
   SeasonalCanvasOverlay,
   SeasonalHeaderTrim,
@@ -70,6 +71,7 @@ export default function SubpageShell({
   return (
     <div className="min-h-screen bg-black text-white relative overflow-x-clip pb-20 lg:pb-12">
       <SeasonalCanvasOverlay />
+      <GlobalTypingSound />
       <CustomCursor />
 
       {/* Top 3-zone Navigation Header */}

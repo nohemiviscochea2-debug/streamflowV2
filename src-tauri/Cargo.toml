@@ -1,6 +1,6 @@
 [package]
 name = "streamflow"
-version = "1.0.0"
+version = "27.3.0"
 description = "StreamFlow AuraCine native desktop shell powered by Rust and Tauri"
 authors = ["StreamFlow"]
 edition = "2021"

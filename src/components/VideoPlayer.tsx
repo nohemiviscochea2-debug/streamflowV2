@@ -84,7 +84,8 @@ export default function VideoPlayer({
   onDismissContinueItem,
   onActiveServerChange,
 }: VideoPlayerProps) {
-  const { online, isSlowConnection, dataSaver, toggleDataSaver } = useNetworkQuality();
+  const { online, isSlowConnection, networkMode, dataSaver, toggleDataSaver, setNetworkMode } =
+    useNetworkQuality();
 
   const [currentServerIndex, setCurrentServerIndex] = useState(0);
   const [resolvedUrl, setResolvedUrl] = useState("");
@@ -93,6 +94,15 @@ export default function VideoPlayer({
   const [fallbackData, setFallbackData] = useState<ResolvedMediaSource | null>(null);
   const [fallbackStage, setFallbackStage] = useState<number>(0);
   const [isResolving, setIsResolving] = useState(false);
+
+  // Clean playback mode: hide custom cursors, tap circles, seasonal particles & prompts while watching video
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.watchingVideo = "true";
+    return () => {
+      delete document.documentElement.dataset.watchingVideo;
+    };
+  }, []);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -342,12 +352,19 @@ export default function VideoPlayer({
     }
 
     if (Hls.isSupported()) {
+      const isUltra = networkMode === "ultra";
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: dataSaver ? 16 : 36,
-        maxMaxBufferLength: dataSaver ? 30 : 60,
-        abrEwmaDefaultEstimate: dataSaver ? 350000 : 1200000,
+        startLevel: isUltra ? 0 : -1,
+        maxBufferLength: isUltra ? 52 : dataSaver ? 28 : 36,
+        maxMaxBufferLength: isUltra ? 110 : dataSaver ? 55 : 60,
+        backBufferLength: isUltra ? 30 : 60,
+        maxBufferHole: isUltra ? 1.5 : 0.5,
+        fragLoadingMaxRetry: isUltra ? 8 : 4,
+        manifestLoadingMaxRetry: isUltra ? 6 : 3,
+        abrEwmaDefaultEstimate: isUltra ? 140000 : dataSaver ? 350000 : 1200000,
+        abrBandWidthFactor: isUltra ? 0.6 : 0.9,
         capLevelToPlayerSize: true,
       });
       hlsRef.current = hls;
@@ -364,10 +381,22 @@ export default function VideoPlayer({
           .filter((lvl) => lvl.height > 0);
         setHlsLevels(levels);
 
-        if (dataSaver && levels.length > 0) {
-          const capLevel = levels.reduce((best, lvl) =>
-            lvl.height <= 480 && lvl.height >= best.height ? lvl : best,
-          levels[0]);
+        if (isUltra && levels.length > 0) {
+          const capLevel = levels.reduce(
+            (best, lvl) =>
+              lvl.height <= 360 && lvl.height >= best.height ? lvl : best,
+            levels[0]
+          );
+          if (capLevel) {
+            hls.autoLevelCapping = capLevel.index;
+            hls.currentLevel = capLevel.index;
+          }
+        } else if (dataSaver && levels.length > 0) {
+          const capLevel = levels.reduce(
+            (best, lvl) =>
+              lvl.height <= 480 && lvl.height >= best.height ? lvl : best,
+            levels[0]
+          );
           if (capLevel) {
             hls.autoLevelCapping = capLevel.index;
           }
@@ -437,7 +466,7 @@ export default function VideoPlayer({
         hlsRef.current = null;
       }
     };
-  }, [resolvedUrl, isEmbed, isHls, dataSaver]);
+  }, [resolvedUrl, isEmbed, isHls, dataSaver, networkMode]);
 
   // Apply manual HLS quality selection dynamically
   const handleQualitySelect = (levelIndex: number) => {
@@ -1166,9 +1195,11 @@ export default function VideoPlayer({
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {bufferState === "offline"
                       ? "Verifica tu red para reanudar desde donde lo dejaste."
+                      : networkMode === "ultra"
+                      ? "Modo Ultra Lento activo (baja calidad y buffer profundo anti-cortes)."
                       : dataSaver
-                      ? "Modo ahorro activo para estabilizar la reproducción."
-                      : "Puedes activar el modo ahorro o cambiar de servidor."}
+                      ? "Modo Ahorro 480p activo. Si se corta, prueba Ultra Lento."
+                      : "Activa Red Súper Lenta para bajar calidad y evitar cortes."}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
@@ -1182,16 +1213,16 @@ export default function VideoPlayer({
                       <RefreshCw className="w-3.5 h-3.5" />
                       Reintentar aquí
                     </button>
-                    {!dataSaver && (
+                    {networkMode !== "ultra" && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleDataSaver();
+                          setNetworkMode("ultra");
                         }}
-                        className="px-3.5 py-2 rounded-xl bg-white/15 border border-white/30 text-white text-xs font-bold cursor-pointer hover:bg-white/25"
+                        className="px-3.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-bold cursor-pointer hover:bg-amber-500/30"
                       >
-                        Modo Ahorro
+                        Red Súper Lenta
                       </button>
                     )}
                     {servers.length > 1 && (
@@ -1409,14 +1440,22 @@ export default function VideoPlayer({
                 toggleDataSaver();
               }}
               className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full border backdrop-blur-md transition-colors cursor-pointer ${
-                dataSaver
+                networkMode === "ultra"
+                  ? "bg-amber-500/25 border-amber-400/60 text-amber-200"
+                  : dataSaver
                   ? "accent-bg accent-fg accent-border"
                   : "bg-black/75 border-white/15 text-zinc-300 hover:text-white"
               }`}
-              title="Optimizar buffer y calidad para redes lentas"
+              title="Cambiar modo de red: Auto → Ahorro 480p → Ultra Lento (anti-cortes)"
             >
               <Zap className={`w-3 h-3 ${dataSaver ? "fill-current" : "text-zinc-400"}`} />
-              <span className="hidden sm:inline">{dataSaver ? "Ahorro ON" : "Ahorro"}</span>
+              <span className="hidden sm:inline">
+                {networkMode === "ultra"
+                  ? "Ultra Lento"
+                  : dataSaver
+                  ? "Ahorro 480p"
+                  : "Red"}
+              </span>
             </button>
           )}
 
